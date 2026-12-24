@@ -1,0 +1,33 @@
+# The colours of IRIX 6.5's stock schemes, to test the theme with. Names and values only, at gamma 1.0.
+# Colours: BasicBackground, TextForeground, TextFieldBackground, TextSelectedBackground, TextSelectedForeground,
+# ScrollBarTroughColor, ScrollBarControlBackground, ButtonBackground
+Arizona        #868373 #ffffff #918a5f #f7f785 #000000 #868373 #868373 #7e7b6c
+Base           #d9d9d9 #000000 #d3b5b5 #e6e6e6 #000000 #bdbdbd #bdbdbd #bdbdbd
+Bayou          #80727c #fffffe #615766 #b6b6b6 #000000 #756872 #80727c #787183
+BlackAndWhite  #ffffff #000000 #ffffff #000000 #ffffff #ffffff #ffffff #ffffff
+Buckingham     #795f78 #fffffe #634b65 #909090 #ffffff #6e576e #795f78 #755279
+Gainsborough   #aaaacb #120068 #c8c8dd #ffffff #120068 #aaaacb #a1a1cc #bbafcd
+Gotham         #585858 #ffffff #6d566d #c4c4c4 #000000 #585858 #585858 #7a7a7a
+GrayScale      #d9d9d9 #000000 #f0f0f0 #000000 #ffffff #adadad #c1c1c1 #d1d1d1
+Inverness      #aea4b9 #000000 #8ea995 #e5e1a4 #000000 #a9aabd #a9aabd #a9aabd
+KeyWest        #d3b5b5 #000000 #ecbdbd #f7f796 #000000 #d3b5b5 #d3b5b5 #d6b3b3
+Lascaux        #d9d9d9 #000000 #d3b5b5 #e6e6e6 #000000 #bdbdbd #bdbdbd #bdbdbd
+Leonardo       #80727c #fffffe #615766 #b6b6b6 #000000 #756872 #80727c #787183
+Mendocino      #5f7a80 #ffffff #326167 #b9b9b9 #000000 #5f7a80 #5f7a80 #a05b59
+Metropolis     #8c687e #ffffff #865271 #ffff84 #000000 #8d687e #8c687e #876178
+Milan          #bdb9a3 #000000 #d5cfad #fdf784 #000000 #bdb9a3 #bdb9a3 #c6c1aa
+Monet          #b688a5 #00001c #768f87 #bedbd2 #000000 #9f6d8c #b688a5 #988dbd
+Pacific        #396375 #ffffff #006480 #ffff87 #000000 #396375 #3a6476 #396375
+Potrero        #21628c #ffffff #328b9b #8ec2cf #000000 #21628c #21628c #834e81
+Print          #c1c1c1 #000000 #e5e5e5 #000000 #e6e6e6 #848484 #c1c1c1 #b5b5b5
+RedGreenSafe   #aaaacb #000000 #c8c8dd #ffffff #000000 #aaaacb #a1a1cc #bbafcd
+Rembrandt      #5f7a80 #ffffff #326167 #b9b9b9 #000000 #5f7a80 #5f7a80 #a05b59
+Rio            #216a97 #ffffff #287f00 #b500b8 #ffffff #216a97 #3286be #b36ab0
+RoseGarden     #b688a5 #000000 #768f87 #a5c6bc #000000 #9f6d8c #b688a5 #988dbd
+Sargent        #3a6476 #ffffff #1e6a5c #6cad9f #000000 #265f78 #265f78 #777c6a
+Titian         #c4c4c4 #000000 #dea9a2 #ffe5e2 #000000 #dea9a3 #dea9a3 #dfaaa3
+Turner         #21628c #ffffff #328b9b #8ec2cf #000000 #21628c #21628c #834e81
+VanGogh        #795f78 #fffffe #634b65 #909090 #ffffff #6e576e #795f78 #755279
+Vancouver      #95a5bd #000000 #aebfd7 #fbfb87 #000000 #95a5bd #95a5bd #95a5bd
+Whistler       #585858 #ffffff #6d566d #c4c4c4 #000000 #585858 #585858 #7a7a7a
+Willis         #ffffff #000000 #ffffff #000000 #ffffff #ffffff #ffffff #ffffff

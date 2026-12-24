@@ -1,0 +1,46 @@
+A client that asks for a part of the screen, as after another window covered it, may do so while a scroll
+is waiting to be sent. Sending only that part of the copy is wrong: it can overwrite what the rest is copied
+from. Then send no copy, but the pixels.
+--- a/common/rfb/UpdateTracker.cxx
++++ b/common/rfb/UpdateTracker.cxx
+@@ -135,6 +135,15 @@
+   info->copy_delta = copy_delta;
+ }
+ 
++void SimpleUpdateTracker::avoidPartialCopy(const Region& region)
++{
++  copied.assign_subtract(changed);
++  if (copied.subtract(region).is_empty())
++    return;
++  changed.assign_union(copied);
++  copied.clear();
++}
++
+ void SimpleUpdateTracker::copyTo(UpdateTracker* to) const {
+   if (!copied.is_empty())
+     to->add_copied(copied, copy_delta);
+--- a/common/rfb/UpdateTracker.h
++++ b/common/rfb/UpdateTracker.h
+@@ -79,6 +79,9 @@
+     // FIXME: Provide getUpdateInfo() with no clipping, for better efficiency.
+     virtual void getUpdateInfo(UpdateInfo* info, const Region& cliprgn);
+ 
++    // Turn a copy into ordinary changes, unless all of it is in this region
++    void avoidPartialCopy(const Region& region);
++
+     // Copy the contained updates to another tracker
+     virtual void copyTo(UpdateTracker* to) const;
+ 
+--- a/common/rfb/VNCSConnectionST.cxx
++++ b/common/rfb/VNCSConnectionST.cxx
+@@ -935,6 +935,10 @@
+   if (req.is_empty())
+     return;
+ 
++  // The request may be for a part of the screen only. Sending just that
++  // part of a copy could overwrite what the rest is copied from.
++  updates.avoidPartialCopy(req);
++
+   // Get the lists of updates. Prior to exporting the data to the `ui' object,
+   // getUpdateInfo() will normalize the `updates' object such way that its
+   // `changed' and `copied' regions would not intersect.

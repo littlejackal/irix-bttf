@@ -1,83 +1,120 @@
-# irix-bttf
+# BTTF: a current Chromium on your SGI
+
+<img src="docs/fellow-modern-browser-users.jpg" width="480" alt="Steve Buscemi with a skateboard: How do you do, fellow modern browser users">
+
+**Browse to the Future!** ...well, Present.
+
+IRIX's own browsers can't open most of today's web. BTTF can: it runs a current Chromium on a Linux PC or
+a Mac, and shows it on your SGI in a window that looks and works like an IRIX program.
+
+![BTTF on an SGI, showing NASA's page about the Webb telescope, in the colours of the user's desktop](docs/browser-window.png)
+
+*BTTF on an SGI with IRIX 6.5.*
+
+- **A real, current browser.** Modern encryption, JavaScript and layout, with tabs, history and downloads.
+- **Part of your desktop.** The toolbar, tabs, menus, scrollbars and pointer follow your own colour scheme and
+  menu font, and the window has ordinary Motif menus.
+- **Older machines and networks are the goal.** We aim to make it usable on them, but can't promise how far that
+  will go. To help, scrolling sends only the new lines, and moving pictures are sent as JPEG. Text stays sharp.
+- **Nothing to install on the SGI.** One program that runs from the folder where you unpack it, without root.
 
 > [!NOTE]
-> Current release extremely disjointed. Quality of life and unified application experience coming shortly!
+> **This is a hobby project.** It will never be as good as a browser on a modern desktop. Expect bugs, errors and
+> websites that work poorly or not at all.
 
-![Steve Buscemi with a skateboard: "How do you do, fellow modern browser users"](docs/fellow-modern-browser-users.jpg)
+> [!WARNING]
+> **The picture and everything you type cross your network unencrypted.** Use BTTF only on a home network
+> that you trust, never over the internet. Don't type passwords into it, and don't use it for banking, mail
+> or anything else that is sensitive. [What the key does and doesn't protect](docs/client.md#how-it-is-protected).
 
-Helping an SGI running IRIX reach the modern web.
+## How it works
 
-It has two halves:
+```mermaid
+flowchart LR
+    web((The web)) <-->|HTTPS| server
+    subgraph pc [Linux PC or Mac]
+        server["<b>Server</b><br>Chromium in Docker"]
+    end
+    subgraph sgi [Your SGI]
+        client["<b>Client</b><br>bttf"]
+    end
+    server -->|picture| client
+    client -->|mouse, keyboard, colours| server
+```
 
-- **The server** runs a current Chromium in a Docker container on a Linux PC. It
-  does the encryption of web pages, JavaScript and rendering.
-- **The client** is a small program on the SGI. It draws the window, sends back your
-  mouse and keyboard, and gives the browser your own desktop's colours. It needs
-  no root.
+The **server** does the heavy work: it loads the pages and draws them. The **client** shows the picture in its
+window and sends back your mouse and keyboard. A key of three words, which the server makes, connects the two.
 
-## Not encrypted: trusted networks only
+## What you need
 
-The picture and everything you type cross your network unencrypted. Anyone on
-that network can read along.
+| | |
+|---|---|
+| **SGI** | R4000 or newer with IRIX 6.5, and a display with 8 to 24 bits. See [what has been tested](#what-has-been-tested) |
+| **Server** | A 64-bit Linux PC or a Mac with [Docker](https://docs.docker.com/get-started/get-docker/). At least 1 core and 2 GB of memory, better 2 cores and 4 GB |
+| **Network** | 100 Mb/s or faster between them |
 
-- Use it only on a home network that you trust, never over the internet.
-- Don't type passwords into it, and don't use it for banking, mail or anything
-  else that is sensitive.
+[Hardware requirements](docs/hardware-requirements.md) has the details and measurements.
 
-[How it is protected](docs/client.md#how-it-is-protected) says what the key
-does and doesn't do.
+## Get started
 
-## Try it
+Download both files from the **[newest release](https://github.com/littlejackal/irix-bttf/releases/latest)**.
 
-**[Download BTTF](https://github.com/littlejackal/irix-bttf/releases/latest)**. That page has
-the two files you need, one for each machine, and says how to start:
-
-1. **Linux PC or Mac**, which must have Docker: `bttf-server.sh` runs the browser. Do
-   this first.
-2. **SGI:** the other file has the IRIX programs, which run where you unpack them.
-   Its README takes you through it.
-
-The PC needs at least 1 core, 2 GB of memory and a 100 Mb/s network to the SGI:
-[hardware requirements](docs/hardware-requirements.md).
-
-### Start the server
-
-Use the script or Docker Compose, whichever you prefer. Both download the same
-ready-made image. On Linux you may need `sudo` in front of the commands.
-
-With the script, which shows the address and key that the SGI asks for:
+**1. On the PC or Mac,** start the server. On Linux you may need `sudo` in front:
 
     sh bttf-server.sh start
 
-It can also `stop`, `update` and `remove` it. Run it alone to see how.
+It downloads the server, starts it, and shows an address and a key.
 
-With Docker Compose, put [compose.yaml](docker/compose.yaml) and
-[seccomp.json](docker/seccomp.json) in one folder, and there:
+**2. On the SGI,** unpack the client and start it, with the file's own version in place of `VERSION`:
+
+    gunzip bttf-client-VERSION.tar.gz
+    tar xof bttf-client-VERSION.tar
+    cd bttf-client-VERSION/n32-mips3
+    ./bttf
+
+The first time, it opens the settings. Type the address and the key there, click Apply and close the window:
+
+![The Browser Settings window](docs/browser-settings.png)
+
+After that, it opens the browser right away. The README in the package also covers the desktop icon, what to try, and
+what to do when something goes wrong.
+
+<details>
+<summary>Start the server with Docker Compose instead</summary>
+
+Put [compose.yaml](server/compose.yaml) and [seccomp.json](server/seccomp.json) in one folder, and there:
 
     docker compose up -d
     docker exec bttf-server show-key
 
-`bttf-server` on the releases page has both ways, with a longer README.
+The second line shows the key. The address is the PC's own on your network.
 
-### Build the image yourself
+</details>
 
-You only need this to change something. It takes 5 to 20 minutes:
+`bttf-server.sh` can also `stop`, `update` and `remove` the server. Run it alone to see how.
 
-    git clone https://github.com/littlejackal/irix-bttf
-    cd irix-bttf/docker
-    docker build -t ghcr.io/littlejackal/bttf-server .
-    ./bttf-server.sh start
+## What has been tested
 
-`docker compose up -d` works here too. Both use your image, because it has the
-same name, until you download a newer one.
+BTTF is an early test version. So far it has run on two SGIs, both with IRIX 6.5.30:
 
-## Status
+| SGI | Scrolling a page of text | 854x480 video |
+|---|---|---|
+| 700 MHz R16000 | about 60 updates a second | about 30 |
+| O2, 200 MHz R5000 | about 17 updates a second | about 6 |
 
-An early test version. It works on the one SGI it was tested on, a 700 MHz R16000
-with IRIX 6.5.30. Other machines with an R4000 or newer and IRIX 6.5 should work,
-but haven't been tried. IRIX 5.3 is uncertain.
+Other SGIs with an R4000 or newer should work, but nobody has tried. There is a build for IRIX 5.3 too, which has
+only ever run on 6.5. [How this was measured](tests/speed/viewer/README.md).
 
-There is no sound, and downloads stay on the server.
+## What doesn't work
+
+- There is no sound, and no WebGL, so many games and 3D maps don't work.
+- Downloads stay on the server, in `/tmp/bttf-downloads`. To choose another folder, start the server the first time
+  with `DOWNLOADS=/full/path sh bttf-server.sh start`.
+- A page with many huge pictures can fill the server's memory, and is then stopped. The status bar shows how full it is.
+- There is one window. Pop-ups and new windows open as tabs.
+- Signing in to Chromium and its password manager are turned off.
+
+[Compromises](COMPROMISES.md) lists everything that BTTF leaves out, and why.
 
 ## Report a problem
 
@@ -97,23 +134,28 @@ vulnerability" on the
 [Security page](https://github.com/littlejackal/irix-bttf/security),
 which only the maintainer can read.
 
-## Colours
+## More to read
 
-A palette file sets the colours of the browser's toolbar, tabs and menus:
-[Set the browser's colours](docs/theme.md).
+| | |
+|---|---|
+| [The client](docs/client.md) | The window, all settings, and how the connection is protected |
+| [Colours](docs/theme.md) | Your own palette for the browser |
+| [Hardware requirements](docs/hardware-requirements.md) | How much server you need, with measurements |
+| [The VNC viewer](client/viewer/README.md) | What is inside the client, and how to build it |
+| [Compromises](COMPROMISES.md) | What is left out, and why |
 
-## The client
+## Build it yourself
 
-A small IRIX program opens the browser in your own desktop's colours:
-[Open the browser from an SGI](docs/client.md).
+You only need this to change something. The server's image takes 5 to 20 minutes:
 
-## Scrolling
+    git clone https://github.com/littlejackal/irix-bttf
+    cd irix-bttf/server
+    docker build -t ghcr.io/littlejackal/bttf-server .
+    ./bttf-server.sh start
 
-The image builds Debian's TigerVNC server with [a patch](docker/tigervnc/) that
-notices when part of the page moved up or down. The SGI then moves the pixels it
-already has, and only the new strip crosses the network. To turn it off, add
-`-ScrollDetection=0` to the `Xvnc` command in [docker/start](docker/start).
-`tests/scroll-detection.sh` checks it with random scrolls.
+The script and Docker Compose then use your image, because it has the same name, until you download a newer one.
+
+The client is built on an SGI with MIPSpro 7.4: [how to build it](docs/client.md#2-set-up-the-sgi).
 
 ## Licence
 
@@ -121,11 +163,11 @@ Copyright (C) 2026 littlejackal. This project is free software under the
 [GNU General Public License](COPYING), version 2 or (at your option) any later
 version. It comes without any warranty.
 
-[seccomp.json](docker/seccomp.json) is Playwright's, under the
+[seccomp.json](server/seccomp.json) is Playwright's, under the
 [Apache License 2.0](package/licences/Apache-2.0.txt).
-[key-words](docker/key-words) is the [EFF's large word list](https://www.eff.org/dice)
+[key-words](server/key-words) is the [EFF's large word list](https://www.eff.org/dice)
 without four words that have a hyphen, under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The patches in
-[viewer/](viewer) and [docker/tigervnc/](docker/tigervnc) change TightVNC and
+[client/viewer/](client/viewer) and [server/tigervnc/](server/tigervnc) change TightVNC and
 TigerVNC, which have the same licence as this project and copyright holders of
 their own.

@@ -5,14 +5,14 @@ This is the complete source of the programs in
 @CLIENT@.tar.gz. You only need it to change or
 rebuild them, or to pass them on.
 
-    launcher/   bttf-client: its window, settings and connection
-    viewer/     the part that draws the picture, from TightVNC 1.3.10's viewer
+    client/     bttf: its window, settings and connection. In viewer/,
+                the part that draws the picture, from TightVNC 1.3.10's viewer
     dl/         the original sources of TightVNC, libjpeg and zlib
     package/    the scripts that build it all
-    tests/      small measuring tools that viewer/fetch.sh copies
+    tests/      small measuring tools that client/viewer/fetch.sh copies
     licences/   the licences. Start with licences/README
 
-The server is in https://github.com/littlejackal/irix-bttf, in docker/.
+The server is in https://github.com/littlejackal/irix-bttf, in server/.
 
 To build the programs, you need:
   - a Linux PC or a Mac with a C compiler, python3, openssl, patch and

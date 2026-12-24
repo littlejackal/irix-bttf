@@ -1,0 +1,92 @@
+Two-colour pointers without loose dots. The server dithered soft edges and shadows.
+--- a/common/rfb/Cursor.cxx
++++ b/common/rfb/Cursor.cxx
+@@ -24,7 +24,9 @@
+ #include <assert.h>
+ #include <string.h>
+ 
++#include <algorithm>
+ #include <stdexcept>
++#include <vector>
+ 
+ #include <rfb/Cursor.h>
+ #include <rfb/LogWriter.h>
+@@ -82,48 +84,12 @@
+   return ipow((unsigned)srgb * 65535 / 255, pow223);
+ }
+ 
+-// Floyd-Steinberg dithering
+-static void dither(int width, int height, int32_t* data)
++// Each pixel is all or nothing. Dithering would make loose dots of a soft
++// edge or shadow.
++static void threshold(std::vector<int32_t>& data, int32_t limit)
+ {
+-  for (int y = 0; y < height; y++) {
+-    for (int x_ = 0; x_ < width; x_++) {
+-      int x = (y & 1) ? (width - x_ - 1) : x_;
+-      int error;
+-
+-      if (data[x] > 32767) {
+-        error = data[x] - 65535;
+-        data[x] = 65535;
+-      } else {
+-        error = data[x] - 0;
+-        data[x] = 0;
+-      }
+-
+-      if (y & 1) {
+-        if (x > 0) {
+-          data[x - 1] += error * 7 / 16;
+-        }
+-        if ((y + 1) < height) {
+-          if (x > 0)
+-            data[x - 1 + width] += error * 3 / 16;
+-          data[x + width] += error * 5 / 16;
+-          if ((x + 1) < width)
+-            data[x + 1] += error * 1 / 16;
+-        }
+-      } else {
+-        if ((x + 1) < width) {
+-          data[x + 1] += error * 7 / 16;
+-        }
+-        if ((y + 1) < height) {
+-          if ((x + 1) < width)
+-            data[x + 1 + width] += error * 3 / 16;
+-          data[x + width] += error * 5 / 16;
+-          if (x > 0)
+-            data[x - 1] += error * 1 / 16;
+-        }
+-      }
+-    }
+-    data += width;
+-  }
++  for (int32_t& value : data)
++    value = value > limit ? 65535 : 0;
+ }
+ 
+ std::vector<uint8_t> Cursor::getBitmap() const
+@@ -148,8 +114,8 @@
+     }
+   }
+ 
+-  // Then diterhing
+-  dither(width(), height(), luminance.data());
++  // Then black or white, split at the grey that looks halfway
++  threshold(luminance, srgb_to_lin(127));
+ 
+   // Then conversion to a bit mask
+   std::vector<uint8_t> source((width()+7)/8*height());
+@@ -184,8 +150,11 @@
+     }
+   }
+ 
+-  // Then diterhing
+-  dither(width(), height(), alpha.data());
++  // Then there or not. Less than two thirds solid is a shadow, or an edge
++  // blended with it. That is measured by the most solid pixel, so that a
++  // pointer that is faint all over still shows. An empty one has no pixels.
++  if (!alpha.empty())
++    threshold(alpha, *std::max_element(alpha.begin(), alpha.end()) / 3 * 2);
+ 
+   // Then conversion to a bit mask
+   std::vector<uint8_t> mask((width()+7)/8*height());

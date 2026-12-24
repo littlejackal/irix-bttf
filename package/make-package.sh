@@ -16,6 +16,8 @@ commit=$("$here/commit")
 case $commit in *+changes) echo "Commit your changes first, so that the package matches a commit" >&2; exit 1;; esac
 [ -z "$bin" ] || [ "$(cat "$bin/commit")" = "$commit" ] || {
 	echo "The SGI programs are from commit $(cat "$bin/commit"), but this is $commit" >&2; exit 1; }
+[ -z "$bin" ] || [ "$(cat "$bin/version")" = "$version" ] || {
+	echo "The SGI programs say $(cat "$bin/version"), not $version: run prepare.sh BUILD $version and build again" >&2; exit 1; }
 client=bttf-client-$version; server=bttf-server-$version; source=bttf-client-source-$version
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 cd "$t"; mkdir -p "$server/licences"
@@ -25,8 +27,8 @@ cp "$root/COPYING" "$server/licences/GPL-2.txt"
 fill "$here/README.server" > "$server/README"
 fill "$here/licences/README.server" > "$server/licences/README"
 cp "$here/licences/Apache-2.0.txt" "$server/licences/"
-cp "$root/docker/compose.yaml" "$root/docker/seccomp.json" "$server/"
-awk -v profile="$root/docker/seccomp.json" '
+cp "$root/server/compose.yaml" "$root/server/seccomp.json" "$server/"
+awk -v profile="$root/server/seccomp.json" '
 /^seccomp\(\) / {
 	print "# This profile is from Playwright, by Microsoft, under the Apache License 2.0:"
 	print "# https://www.apache.org/licenses/LICENSE-2.0"
@@ -34,11 +36,11 @@ awk -v profile="$root/docker/seccomp.json" '
 	while ((getline line < profile) > 0) print line
 	print "PROFILE"; print "}"; done = 1; next }
 { print }
-END { exit !done }' "$root/docker/bttf-server.sh" > "$server/bttf-server.sh"
+END { exit !done }' "$root/server/bttf-server.sh" > "$server/bttf-server.sh"
 chmod 755 "$server/bttf-server.sh"; sh -n "$server/bttf-server.sh"
 
 if [ -n "$bin" ]; then
-mkdir -p "$client/licences" "$source/licences" "$source/package" "$source/tests/display/fps" "$source/tests/native-viewer"
+mkdir -p "$client/licences" "$source/licences" "$source/package" "$source/tests/speed/display/fps" "$source/tests/speed/viewer"
 for l in "$client" "$source"; do
 	cp "$root/COPYING" "$l/licences/GPL-2.txt"
 	tar xzOf "$dl/jpeg.tar.gz" jpeg-6b/README > "$l/licences/libjpeg.txt"
@@ -48,16 +50,17 @@ done
 fill "$here/README.client" > "$client/README"
 fill "$here/licences/README.client" > "$client/licences/README"
 cp -R "$bin/n32-mips3" "$bin/o32-mips2" "$here/machine-info" "$client/"
-mkdir "$client/icon"; cp "$root/launcher/install-icon" "$root/launcher/bttf.ftr" "$root/launcher/bttf.fti" "$client/icon/"
+mkdir "$client/icon"; cp "$root/client/icon/install-icon" "$root/client/icon/bttf.ftr" "$root/client/icon/bttf.fti" "$client/icon/"
 
 fill "$here/README.source" > "$source/README"
 fill "$here/licences/README.source" > "$source/licences/README"
-cp -R "$root/viewer" "$root/launcher" "$source/"
+cp -R "$root/client" "$source/"
 cp "$here/prepare.sh" "$here/build-sgi.sh" "$here/commit" "$here/machine-info" "$source/package/"
 echo "$commit" > "$source/package/commit-id"
+echo "$version" > "$source/package/version-id"
 cp -R "$dl" "$source/dl"
-cp "$root/tests/display/fps/fps.c" "$source/tests/display/fps/"
-cp "$root/tests/native-viewer/pcpu.c" "$root/tests/native-viewer/win.sh" "$source/tests/native-viewer/"
+cp "$root/tests/speed/display/fps/fps.c" "$source/tests/speed/display/fps/"
+cp "$root/tests/speed/viewer/pcpu.c" "$root/tests/speed/viewer/win.sh" "$source/tests/speed/viewer/"
 fi
 
 find . -name .DS_Store -delete

@@ -71,14 +71,6 @@ With Docker Compose:
 Keep the key to yourself: anyone on your network who has it can open and
 use the browser.
 
-Recommended on Linux: let only the SGI connect. Ordinary firewall rules do
-not cover Docker, so use this one, with your SGI's address. It lasts until
-the machine restarts.
-
-        sudo iptables -I DOCKER-USER -p tcp -m conntrack \
-          --ctorigdstport 5901:5902 --ctdir ORIGINAL \
-          ! -s SGI_ADDRESS -j DROP
-
 Now go to the SGI, and follow the README in the bttf-client package.
 
 
@@ -105,6 +97,41 @@ The key stays the same. A newer version starts without your old pages and
 browser settings.
 
 
+DOWNLOADS
+---------
+
+Files that you download in the browser go to /tmp/bttf-downloads on this
+machine. Many systems empty /tmp when they restart, so move what you want to
+keep. Anyone with an account on this machine can read them there.
+
+To use another folder, name it when you start the server the first time. The
+browser must be allowed to write there, as user 1000:
+
+    DOWNLOADS=/full/path ./bttf-server.sh start             the script
+    sudo DOWNLOADS=/full/path ./bttf-server.sh start        with sudo
+    DOWNLOADS=/full/path docker compose up -d               Docker Compose
+
+Compose forgets it after each command. To keep it, put the line
+DOWNLOADS=/full/path in a file called .env beside compose.yaml.
+
+If Docker was installed as a snap, it has a /tmp of its own, so choose
+another folder, in your home.
+
+
+MEMORY
+------
+
+The script lets the browser use three quarters of this machine's memory, and
+Docker Compose lets it use 3 GB. A page that needs more is stopped, and the
+rest of this machine is safe. The SGI shows how much is in use. To change the
+limit:
+
+    MEMORY=6g ./bttf-server.sh start                        the script
+    MEMORY=6g docker compose up -d                          Docker Compose
+
+The script remembers it. For Compose, put it in .env, as for DOWNLOADS.
+
+
 IF SOMETHING GOES WRONG
 -----------------------
 
@@ -120,12 +147,13 @@ sandbox or namespaces
 REMOVING IT
 -----------
 
+Your downloads stay where they are.
+
     ./bttf-server.sh remove                 with the script
     docker compose down --volumes --rmi all with Docker Compose
 
 This removes the container with its pages and settings, the image and the
-key. Then delete this folder. If you added the firewall rule, run that
-command again with -D in place of -I, or restart the machine.
+key. Then delete this folder.
 
 
 WHAT IS IN HERE

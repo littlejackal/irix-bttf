@@ -24,16 +24,19 @@ does and doesn't do.
 
 ## Try it
 
-Download the packages from the
-[releases page](https://github.com/littlejackal/irix-bttf/releases):
+You need two downloads, one for each machine. They have versions of their own:
 
-1. `irix-bttf-server.sh` runs the browser on a Linux PC or a Mac that has
-   Docker. Do this first.
-2. `irix-bttf-sgi` has programs for the SGI that run where you unpack them. Its
-   README takes you through it.
+1. **Linux PC or Mac**, which must have Docker:
+   [irix-bttf-server.sh](https://github.com/littlejackal/irix-bttf/releases/download/server-0.2/irix-bttf-server.sh)
+   runs the browser. Do this first.
+2. **SGI:**
+   [irix-bttf-sgi-0.1.tar.gz](https://github.com/littlejackal/irix-bttf/releases/download/v0.1/irix-bttf-sgi-0.1.tar.gz)
+   has the IRIX programs, which run where you unpack them. Its README takes you
+   through it. Skip its step 1, which has the old way to set up the PC.
 
-`irix-bttf-source` is the source of the SGI programs, which you don't need to
-use the browser.
+The [releases page](https://github.com/littlejackal/irix-bttf/releases) has all files.
+`irix-bttf-source` is the source of the SGI programs, which you don't need to use
+the browser.
 
 The PC needs at least 1 core, 2 GB of memory and a 100 Mb/s network to the SGI:
 [hardware requirements](docs/hardware-requirements.md).

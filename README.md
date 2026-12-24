@@ -30,12 +30,12 @@ does and doesn't do.
 You need two downloads, one for each machine. They have versions of their own:
 
 1. **Linux PC or Mac**, which must have Docker:
-   [irix-bttf-server.sh](https://github.com/littlejackal/irix-bttf/releases/download/server-0.2/irix-bttf-server.sh)
+   [irix-bttf-server.sh](https://github.com/littlejackal/irix-bttf/releases/download/server-0.3/irix-bttf-server.sh)
    runs the browser. Do this first.
 2. **SGI:**
-   [irix-bttf-sgi-0.1.tar.gz](https://github.com/littlejackal/irix-bttf/releases/download/v0.1/irix-bttf-sgi-0.1.tar.gz)
+   [irix-bttf-sgi-0.2.tar.gz](https://github.com/littlejackal/irix-bttf/releases/download/viewer-0.2/irix-bttf-sgi-0.2.tar.gz)
    has the IRIX programs, which run where you unpack them. Its README takes you
-   through it. Skip its step 1, which has the old way to set up the PC.
+   through it.
 
 The [releases page](https://github.com/littlejackal/irix-bttf/releases) has all files.
 `irix-bttf-source` is the source of the SGI programs, which you don't need to use
@@ -126,7 +126,10 @@ Copyright (C) 2026 littlejackal. This project is free software under the
 version. It comes without any warranty.
 
 [seccomp.json](docker/seccomp.json) is Playwright's, under the
-[Apache License 2.0](package/licences/Apache-2.0.txt). The patches in
+[Apache License 2.0](package/licences/Apache-2.0.txt).
+[key-words](docker/key-words) is the [EFF's large word list](https://www.eff.org/dice)
+without four words that have a hyphen, under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The patches in
 [viewer/](viewer) and [docker/tigervnc/](docker/tigervnc) change TightVNC and
 TigerVNC, which have the same licence as this project and copyright holders of
 their own.

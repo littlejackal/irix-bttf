@@ -1,13 +1,14 @@
 #!/bin/sh
 # Fills in the settings window, then opens the browser with what it saved.
 # usage: tests/settings-window.sh BUILD [PICTURES]
+# With NO_BUILD=1 it tests the image that IMAGE names, as it is.
 # BUILD is made by viewer/fetch.sh. Screenshots go to PICTURES. Needs Docker on Linux.
 # This is Linux's Motif 2.3; the window on an SGI has to be tried there.
 set -eu
 build=$(cd "$1" && pwd); pictures=${2:-}; cd "$(dirname "$0")/.."; root=$PWD
 [ -z "$pictures" ] || { mkdir -p "$pictures"; pictures=$(cd "$pictures" && pwd); }
 image=${IMAGE:-whisperer-launcher}
-docker build -q -t "$image" docker >/dev/null
+[ -n "${NO_BUILD:-}" ] || docker build -q -t "$image" docker >/dev/null
 docker build -q -t whisperer-sgi-motif - <<'D' >/dev/null
 FROM debian:13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libmotif-dev libxaw7-dev libjpeg-dev zlib1g-dev \
@@ -76,10 +77,20 @@ shot pasted
 check "refuses the pasted key" "$(sgi cat .irix-bttf)" "$(sgi cat good)"
 sgi xdotool mousemove 300 187 click 1
 press End ctrl+slash BackSpace
-sgi xdotool type bbbbbbbbbbbbbbbbbbbb; press Tab
-check "saves another key" "$(key)" bbbbbbbbbbbbbbbbbbbb
+sgi xdotool type ant-bee
+field() { press ctrl+slash; sgi timeout 5 xclip -o -selection primary; press ctrl+backslash End; }
+check "hides what is typed" "$(field)" "*******"
+sgi xdotool mousemove 404 186 click 1; sleep 1; shot shown
+check "Show shows it" "$(field)" ant-bee
+sgi xdotool type -- -cow
+check "and what is typed next" "$(field)" ant-bee-cow
+sgi xdotool mousemove 404 186 click 1; sleep 1
+check "hides it again" "$(field)" "***********"
+check "has not saved it yet" "$(key)" "$(cat "$t/key")"
+press Tab
+check "saves another key, a short one" "$(key)" ant-bee-cow
 sgi sh -c 'echo "Port: 7777" >> .irix-bttf'      # changed elsewhere meanwhile
-sgi xdotool mousemove 346 328 click 1; sleep 1; shot reset
+sgi xdotool mousemove 391 327 click 1; sleep 1; shot reset
 press Return
 check "a reset brings back the old settings" "$(sgi sort .irix-bttf)" "$(sgi sort good)"
 check "leaves no other files" "$(sgi sh -c 'ls -d .irix-bttf*')" .irix-bttf

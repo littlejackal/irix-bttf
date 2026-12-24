@@ -7,6 +7,11 @@ This image holds:
     of the common licences are in /usr/share/common-licenses.
   - The TigerVNC server, /usr/bin/Xtigervnc, changed by us and built from
     Debian's source. GNU General Public License, version 2 or later.
+  - /usr/local/share/key-words, from the EFF's large word list for
+    passphrases, without its four words that have a hyphen. By the
+    Electronic Frontier Foundation, Creative Commons Attribution 4.0:
+    https://www.eff.org/dice
+    https://creativecommons.org/licenses/by/4.0/
   - Our own scripts, in /usr/local/bin. Copyright (C) 2026 littlejackal, GNU
     General Public License, version 2 or later: GPL-2.txt in this folder.
 

@@ -426,8 +426,8 @@ static void setup(char *where)
         fail("That key is too long. Nothing was saved.", NULL);
     for (i = strlen(key); i > 0 && blank(key[i - 1]); i--)
         key[i - 1] = 0;
-    if (strlen(key) < 16)
-        fail("That key is too short. Nothing was saved.", NULL);
+    if (!key[0])
+        fail("There is no key. Nothing was saved.", NULL);
 
     for (i = 0; key[i]; i++)
         if (key[i] < ' ' || key[i] > '~')

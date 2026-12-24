@@ -70,14 +70,15 @@ of `-setup`.
 ![The Browser Settings window](browser-settings.png)
 
 Like the windows under Desktop > Customize, it saves each change at once. It
-never shows the saved key.
+never shows the saved key. Show, next to the key, lets you see a new one while you
+type it.
 
 The launcher's settings are in `~/.irix-bttf`, a plain text file:
 
 | Line | Needed | What it does |
 |---|---|---|
 | `Host: 10.0.0.5` | yes | name or address of the Docker host |
-| `Key: ...` | yes | the key, 16 to 255 characters |
+| `Key: ...` | yes | the key, up to 255 characters. The container decides what is long enough |
 | `Port: 5902` | no | settings port. The viewer uses the one before it |
 | `Size: 1024x768` | no | window size, 640x480 to 2560x2048. Without it: 1280x960, or less on a smaller screen |
 | `Colours: no` | no | use the container's own palette instead of the desktop's colours |
@@ -108,6 +109,10 @@ Use `-setup HOST:PORT` for a container on other ports.
   container together with its settings.
 - Each start makes a new VNC password from the key and that number. It works for
   one minute.
+- The container's own key is three random words, so that it is easy to type. Somebody
+  who records a start on your network can find it by trying all combinations. For
+  a stronger one, mount your own at `/run/secrets/browser-key`, with at least 11
+  characters.
 - The container accepts only `#rrggbb` colours, three font families and sizes
   within limits. It refuses messages over 4 KB and never puts the launcher's
   text into a command or style sheet.

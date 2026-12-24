@@ -28,7 +28,7 @@ There is nothing to install and you do not need root. The programs run from
 the folder that you unpack.
 
 Another machine that runs the browser itself: a Linux PC or a Mac with
-Docker. The README in @DOCKER@.tar.gz has the details.
+Docker. Step 1 sets it up.
 
 The network between them: 100 Mb/s or faster.
 
@@ -61,9 +61,17 @@ Your report helps most if your machine is not the tested one.
 STEP 1: SET UP THE PC OR MAC
 ----------------------------
 
-Do this first. On that machine, not on the SGI, unpack
-    @DOCKER@.tar.gz
-and follow its README. You end up with an address and a key for step 2.
+Do this first, on that machine and not on the SGI. It needs Docker. Get the
+newest irix-bttf-server.sh from
+
+    https://github.com/littlejackal/irix-bttf/releases
+
+and in a shell, in the folder where you saved it:
+
+    sh irix-bttf-server.sh start
+
+On Linux you may need "sudo" in front. It downloads and starts the browser,
+and then shows an address and a key. You need both in step 2.
 
 
 STEP 2: ON THE SGI
@@ -88,9 +96,10 @@ Log in to the desktop as yourself, not as root, and open a shell.
 
         ./chromium-settings
 
-    Type each one in its field and press Enter. The key does not show. Then
-    close the window. This is saved in the file .irix-bttf in your
-    home folder, which only you can read.
+    Type each one in its field and press Enter. To see the key while
+    you type it, turn on Show next to it. Then close the window. This is
+    saved in the file .irix-bttf in your home folder, which only you can
+    read.
 
  4. Open the browser:
 
@@ -120,7 +129,7 @@ together. A later release will merge them into a single program.
   - A new colour scheme applies the next time you open the browser. The
     menu font and the page scrollbars follow after you quit Chromium from
     its own menu.
-  - After the PC or Mac restarts, type there: docker start irix-bttf
+  - The browser starts again by itself after the PC or Mac restarts.
   - If you want chromium to have its own icon on your desktop, run
     ../icon/install-icon in a shell. Then open the programs' folder on the
     desktop and double-click "chromium". It changes only your own desktop,

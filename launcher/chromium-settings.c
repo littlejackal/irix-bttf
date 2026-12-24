@@ -8,7 +8,8 @@
  * Desktop > Customize, it saves each change at once, so there is no OK button.
  * The launcher reads the file when it opens the browser.
  *
- * The key is never shown, not even its length.
+ * The saved key is never shown, not even its length. A new one shows as stars
+ * while it is typed, unless Show is on.
  *
  * Plain C89 and Motif 1.2, which is what IRIX 5.3 has. To add a setting, give
  * it a name in "names", a factory value, and a row in build().
@@ -40,7 +41,6 @@
 
 #define CONFIG ".irix-bttf"
 #define DEFAULT_PORT "5902"
-#define MIN_KEY 16              /* the launcher and the container want this */
 #define LINE 512                /* the launcher's limit for a line */
 #define VALUE 256
 #define PATHLEN 1024
@@ -64,7 +64,8 @@ static Widget size_menu, size_auto, size_item[MAX_SIZES];
 static char size_value[MAX_SIZES][VALUE];
 static int size_count;
 static Widget desktop_colours, own_colours, jpeg;
-static char typed[VALUE];               /* the key, while its field shows stars */
+static Widget show_typed;
+static char typed[VALUE];               /* the key that is being typed, which its field may show as stars */
 static const char *problem = "";        /* what is wrong with a field, if anything */
 static int loading;                     /* we are changing a field, not the user */
 
@@ -299,8 +300,6 @@ static int save_fields(void)
         ;
     if (text[i])
         problem = "That key has a line break or an odd character, so it was not saved.";
-    else if (text[0] && i < MIN_KEY)
-        problem = "That key is too short, so it was not saved.";
     else if (text[0]) {
         if (!change(KEY, text))
             saved = 0;
@@ -323,7 +322,7 @@ static void field_done(Widget w, XtPointer data, XtPointer call)
     save_fields();
 }
 
-/* Keep the key in "typed" and let the field show stars. */
+/* Keep the key in "typed" and let the field show stars, unless Show is on. */
 static void hide_key(Widget w, XtPointer data, XtPointer call)
 {
     XmTextVerifyCallbackStruct *v = (XmTextVerifyCallbackStruct *)call;
@@ -340,8 +339,23 @@ static void hide_key(Widget w, XtPointer data, XtPointer call)
     memmove(typed + v->startPos + added, typed + v->endPos, length - v->endPos + 1);
     for (i = 0; i < added; i++) {
         typed[v->startPos + i] = v->text->ptr[i];
-        v->text->ptr[i] = '*';
+        if (!XmToggleButtonGetState(show_typed))
+            v->text->ptr[i] = '*';
     }
+}
+
+/* Show what is typed so far, or hide it again. */
+static void show_chosen(Widget w, XtPointer data, XtPointer call)
+{
+    char text[VALUE];
+    XmTextPosition at = XmTextFieldGetInsertionPosition(key);
+
+    strcpy(text, typed);
+    if (!((XmToggleButtonCallbackStruct *)call)->set)
+        memset(text, '*', strlen(text));
+    set_field(key, text);
+    XmTextFieldSetInsertionPosition(key, at);
+    memset(text, 0, sizeof text);
 }
 
 /* ---- the choices ---- */
@@ -506,8 +520,9 @@ static void show_help(Widget w, XtPointer data, XtPointer call)
         "\n"
         "Address and Port: where the browser's container runs.\n"
         "\n"
-        "Key: the contents of the container's browser.key file. It is saved where only\n"
-        "you can read it, and it is never shown. Type a new one to replace it.\n"
+        "Key: what the container's machine shows when you start the container. It is saved\n"
+        "where only you can read it. Type a new one to replace it. Show lets you see what\n"
+        "you type, but never the saved key.\n"
         "\n"
         "Window Size: Automatic uses 1280 x 960, or less on a smaller screen.\n"
         "\n"
@@ -668,10 +683,19 @@ static void build(void)
     r = row(column, "Key:");
     key = field(r, 24, VALUE - 1);
     XtAddCallback(key, XmNmodifyVerifyCallback, hide_key, NULL);
-    help_for(key, "Type a new key to replace the saved one. It is not shown.");
+    help_for(key, "Type a new key to replace the saved one.");
     key_state = XtVaCreateManagedWidget("key_state", xmLabelWidgetClass, r, NULL);
     set_font(key_state, "SGI_DYNAMIC PlainLabelFont");
-    after(key_state, key);
+    s = XmStringCreateSimple("Show");
+    /* Without a place in the Tab order: leaving the field saves the key and empties it. */
+    show_typed = XtVaCreateManagedWidget("show_typed", xmToggleButtonWidgetClass, r,
+                                         XmNlabelString, s, XmNindicatorType, XmN_OF_MANY,
+                                         XmNtraversalOn, False, NULL);
+    XmStringFree(s);
+    after(show_typed, key);
+    XtAddCallback(show_typed, XmNvalueChangedCallback, show_chosen, NULL);
+    help_for(show_typed, "Show the key while you type it. The saved key is never shown.");
+    after(key_state, show_typed);
 
     r = row(column, "Window Size:");
     menu = XmCreatePulldownMenu(r, "sizes", NULL, 0);

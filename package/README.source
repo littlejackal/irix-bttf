@@ -12,7 +12,7 @@ rebuild them, or to pass them on.
     tests/      small measuring tools that viewer/fetch.sh copies
     licences/   the licences. Start with licences/README
 
-The container's files are in @DOCKER@.tar.gz.
+The container is in https://github.com/littlejackal/irix-bttf, in docker/.
 
 To build the programs, you need:
   - a Linux PC or a Mac with a C compiler, python3, openssl, patch and

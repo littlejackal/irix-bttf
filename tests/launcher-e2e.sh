@@ -43,7 +43,7 @@ gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../vncviewer-
 cd ..; cp /repo/viewer/browser .; gcc -O1 -DSCHEMES="\"/home/sgi/schemes\"" -o chromium /repo/launcher/chromium.c -lX11'
 
 for _ in 1 2 3 4 5 6 7 8 9 10; do docker exec wl-browser show-key > "$t/key" 2>/dev/null && break; sleep 1; done
-check "makes a key of its own" "$(grep -c -x '[0-9a-f]\{32\}' "$t/key")" 1
+check "makes a key of its own" "$(grep -c -x '[a-z]\{3,9\}-[a-z]\{3,9\}-[a-z]\{3,9\}' "$t/key")" 1
 docker restart -t 2 wl-browser >/dev/null; sleep 2
 check "keeps it after a restart" "$(docker exec wl-browser show-key)" "$(cat "$t/key")"
 check "only root can read it" "$(docker exec wl-browser stat -c '%U %a' /var/lib/irix-bttf /var/lib/irix-bttf/key | tr '\n' ' ')" "root 700 root 600 "

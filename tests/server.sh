@@ -25,7 +25,7 @@ mkdir "$t/alone"; cp "$package/irix-bttf-server.sh" "$t/alone/"; cd "$t/alone"
 check "explains itself" "$(sh irix-bttf-server.sh 2>&1 | grep -c 'irix-bttf-server.sh')" 5
 sh irix-bttf-server.sh start | tee "$t/first"
 key=$(key "$t/first")
-check "shows a key" "$(grep -c -x '[0-9a-f]\{32\}' <<< "$key")" 1
+check "shows a key" "$(grep -c -x '[a-z]\{3,9\}-[a-z]\{3,9\}-[a-z]\{3,9\}' <<< "$key")" 1
 check "shows an address" "$(grep -c -E '^  address: [0-9]+(\.[0-9]+){3}$' "$t/first")" 1
 check "answers the launcher" "$(greeting)" "WHISPERER 1"
 check "runs without restarts" "$(running)" "true 0"

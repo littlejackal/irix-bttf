@@ -130,6 +130,7 @@ class Key(unittest.TestCase):
     def test_reads_twice_and_refuses_a_short_one(self):
         source = io.BytesIO(KEY + b"\n")
         self.assertEqual((sl.read_key(source), sl.read_key(source)), (KEY, KEY))
+        self.assertEqual(sl.read_key(io.BytesIO(b"ant-bee-cow\n")), b"ant-bee-cow")
         with self.assertRaises(SystemExit) as e:
             sl.read_key(io.BytesIO(b"tooshort\n"))
         self.assertNotIn("tooshort", str(e.exception))

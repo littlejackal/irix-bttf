@@ -56,7 +56,9 @@ check "points to the settings window if it is there" "$(run)" "chromium: Not set
 printf 'Host: example\n' > "$HOME/.irix-bttf"; chmod 600 "$HOME/.irix-bttf"
 check "incomplete settings" "$(run)" "chromium: The settings are incomplete. Run chromium-settings."
 rm "$t/bin/chromium-settings" "$HOME/.irix-bttf"
-check "short key" "$(echo short | run -setup example)" "chromium: That key is too short. Nothing was saved."
+check "no key" "$(echo | run -setup example)" "chromium: There is no key. Nothing was saved."
+mkdir "$t/short"; echo a-b-c | HOME="$t/short" "$t/bin/chromium" -setup x >/dev/null
+check "leaves a short key to the container" "$(sed -n 's/^Key: //p' "$t/short/.irix-bttf")" a-b-c
 echo 0123456789abcdef0123 | run -setup example:6000 >/dev/null
 check "settings file" "$(cat "$HOME/.irix-bttf")" "Host: example
 Port: 6000
@@ -68,10 +70,10 @@ check "a second setup keeps other lines" "$(cat "$HOME/.irix-bttf")" "Host: othe
 Port: 5902
 Key: fedcba9876543210fedc
 Size: 800x600"
-for bad in "$(printf 'fedcba9876543210\351')" "$(printf 'fedcba98\t76543210')" " fedcba9876543210" short "$(printf '%0256d' 1)"; do
+for bad in "$(printf 'fedcba9876543210\351')" "$(printf 'fedcba98\t76543210')" " fedcba9876543210" "" "$(printf '%0256d' 1)"; do
 	echo "$bad" | run -setup third 2>&1 | grep -c 'Nothing was saved' >> "$t/refused" || true
 done
-check "refuses short and long keys, and keys that aren't plain ASCII" "$(tr -d '\n' < "$t/refused"; head -1 "$HOME/.irix-bttf")" "11111Host: other"
+check "refuses empty and long keys, and keys that aren't plain ASCII" "$(tr -d '\n' < "$t/refused"; head -1 "$HOME/.irix-bttf")" "11111Host: other"
 mkdir "$t/long"; printf '%0255d\n' 1 | HOME="$t/long" "$t/bin/chromium" -setup x >/dev/null
 check "saves the longest key whole" "$(tail -1 "$t/long/.irix-bttf")" "Key: $(printf '%0255d' 1)"
 sh -c 'exit' & gone=$!; wait "$gone"

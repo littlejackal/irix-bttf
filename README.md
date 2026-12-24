@@ -1,5 +1,8 @@
 # irix-bttf
 
+> [!NOTE]
+> Current release extremely disjointed. Quality of life and unified application experience coming shortly!
+
 ![Steve Buscemi with a skateboard: "How do you do, fellow modern browser users"](docs/fellow-modern-browser-users.jpg)
 
 Helping an SGI running IRIX reach the modern web.

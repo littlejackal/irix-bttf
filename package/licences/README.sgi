@@ -1,0 +1,21 @@
+LICENCES
+========
+
+vncviewer-tuned
+    TightVNC 1.3.10's viewer with our changes. GNU General Public License,
+    version 2 or later: GPL-2.txt. The complete source, with our changes,
+    is in @SOURCE@.tar.gz, which comes from the
+    same place as this package. You may pass the viewer on under the same
+    licence, with its source.
+
+    It contains two libraries:
+    - libjpeg 6b. This software is based in part on the work of the
+      Independent JPEG Group. libjpeg.txt
+    - zlib 1.2.13. zlib.txt
+
+Everything else (chromium, chromium-settings, the icon and the scripts)
+    Copyright (C) 2026 littlejackal. GNU General Public License, version 2
+    or later: GPL-2.txt. The source is in the same archive.
+
+There is no artwork, font or colour scheme from SGI in here. The programs
+read the ones on your own SGI.

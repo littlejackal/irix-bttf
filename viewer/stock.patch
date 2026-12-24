@@ -1,0 +1,107 @@
+diff --color=never -ruN a/vncviewer/bench.h b/vncviewer/bench.h
+--- a/vncviewer/bench.h	1969-12-31 19:00:00
++++ b/vncviewer/bench.h	2026-12-23 14:07:44
+@@ -0,0 +1,19 @@
++/* Test instrumentation: with VNCSTAT set, prints one line a second while updates arrive:
++   unix time, updates, rectangles, bytes read, user+system CPU microseconds */
++#include <sys/time.h>
++#include <sys/resource.h>
++static int bn, brects; extern unsigned long rfbBytes;
++static void BenchUpdate(void)
++{
++  static int on = -1; static double last, lastcpu;
++  struct timeval t; struct rusage r; double now, cpu;
++  if (on < 0) on = getenv("VNCSTAT") != NULL;
++  if (!on) return;
++  bn++;
++  gettimeofday(&t, NULL); now = t.tv_sec + t.tv_usec / 1e6;
++  if (now - last < 1.0) return;
++  getrusage(RUSAGE_SELF, &r);
++  cpu = r.ru_utime.tv_sec * 1e6 + r.ru_utime.tv_usec + r.ru_stime.tv_sec * 1e6 + r.ru_stime.tv_usec;
++  if (last > 0) { fprintf(stderr, "STAT %.2f dt %.3f upd %d rects %d bytes %lu cpu_us %.0f\n", now, now - last, bn, brects, rfbBytes, cpu - lastcpu); fflush(stderr); }
++  last = now; lastcpu = cpu; bn = brects = 0; rfbBytes = 0;
++}
+diff --color=never -ruN a/vncviewer/rfbproto.c b/vncviewer/rfbproto.c
+--- a/vncviewer/rfbproto.c	2026-12-23 14:07:44
++++ b/vncviewer/rfbproto.c	2026-12-23 14:07:44
+@@ -30,6 +30,7 @@
+ #include <vncauth.h>
+ #include <zlib.h>
+ #include <jpeglib.h>
++#include "bench.h"
+ 
+ static void InitCapabilities(void);
+ static Bool SetupTunneling(void);
+@@ -973,6 +974,7 @@
+ 	return False;
+ 
+       rect.encoding = Swap32IfLE(rect.encoding);
++      brects++;
+       if (rect.encoding == rfbEncodingLastRect)
+ 	break;
+ 
+@@ -1186,6 +1188,7 @@
+       XSync(dpy, False);
+ #endif
+ 
++    BenchUpdate();
+     if (!SendIncrementalFramebufferUpdateRequest())
+       return False;
+ 
+@@ -1196,7 +1199,7 @@
+   {
+     Window toplevelWin;
+ 
+-    XBell(dpy, 0);
++    /* bell ignored in this test build */
+ 
+     if (appData.raiseOnBeep) {
+       toplevelWin = XtWindow(toplevel);
+diff --color=never -ruN a/vncviewer/sockets.c b/vncviewer/sockets.c
+--- a/vncviewer/sockets.c	2026-12-23 14:07:44
++++ b/vncviewer/sockets.c	2026-12-23 14:07:44
+@@ -40,6 +40,7 @@
+ static char buf[BUF_SIZE];
+ static char *bufoutptr = buf;
+ static int buffered = 0;
++unsigned long rfbBytes = 0;
+ 
+ /*
+  * ReadFromRFBServer is called whenever we want to read some data from the RFB
+@@ -113,7 +114,7 @@
+ 	  return False;
+ 	}
+       }
+-      buffered += i;
++      buffered += i; rfbBytes += i;
+     }
+ 
+     memcpy(out, bufoutptr, n);
+@@ -142,7 +143,7 @@
+ 	  return False;
+ 	}
+       }
+-      out += i;
++      out += i; rfbBytes += i;
+       n -= i;
+     }
+ 
+diff --color=never -ruN a/vncviewer/tight.c b/vncviewer/tight.c
+--- a/vncviewer/tight.c	2026-12-23 14:07:44
++++ b/vncviewer/tight.c	2026-12-23 14:07:44
+@@ -479,10 +479,11 @@
+       myFormat.greenMax == 0xFF && myFormat.blueMax == 0xFF) {
+     if (!ReadFromRFBServer((char*)&tightPalette, rectColors * 3))
+       return 0;
+-    for (i = rectColors - 1; i >= 0; i--) {
+-      palette[i] = RGB24_TO_PIXEL32(tightPalette[i*3],
+-				    tightPalette[i*3+1],
+-				    tightPalette[i*3+2]);
++    {
++      CARD8 rgb[256*3];
++      memcpy(rgb, tightPalette, rectColors * 3);
++      for (i = 0; i < rectColors; i++)
++	palette[i] = RGB24_TO_PIXEL32(rgb[i*3], rgb[i*3+1], rgb[i*3+2]);
+     }
+     return (rectColors == 2) ? 1 : 8;
+   }

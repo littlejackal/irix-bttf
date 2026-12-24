@@ -1,0 +1,284 @@
+--- a/common/rfb/EncodeManager.cxx
++++ b/common/rfb/EncodeManager.cxx
+@@ -26,6 +26,7 @@
+ #include <stdlib.h>
+ 
+ #include <rfb/EncodeManager.h>
++#include <rfb/Configuration.h>
+ #include <rfb/Encoder.h>
+ #include <rfb/Palette.h>
+ #include <rfb/SConnection.h>
+@@ -58,7 +59,23 @@
+ 
+ // How long we consider a region recently changed (in ms)
+ static const int RecentChangeTimeout = 50;
++
++static rfb::BoolParameter movingJPEG
++("MovingJPEG",
++ "Use JPEG only for moving pictures, such as video, and send an exact copy "
++ "once they stop. Everything else is always exact",
++ true);
++
++// Moving pictures are looked for in squares of this many pixels. A square is
++// moving once it has changed this often, with no longer pause than this
++// between changes (ms). An exact copy follows after a pause that long.
++static const int MotionTile = 16;
++static const int MotionStreak = 4;
++static const int MotionPause = 400;
+ 
++// Smallest moving picture worth a JPEG, in squares
++static const int MotionMinTiles = 24;
++
+ namespace rfb {
+ 
+ enum EncoderClass {
+@@ -133,7 +150,7 @@
+ }
+ 
+ EncodeManager::EncodeManager(SConnection* conn_)
+-  : conn(conn_), recentChangeTimer(this)
++  : conn(conn_), recentChangeTimer(this), motionWidth(0), motionHeight(0)
+ {
+   StatsVector::iterator iter;
+ 
+@@ -283,7 +300,7 @@
+   recentlyChangedRegion.assign_union(ui.changed);
+   recentlyChangedRegion.assign_union(ui.copied);
+   if (!recentChangeTimer.isStarted())
+-    recentChangeTimer.start(RecentChangeTimeout);
++    recentChangeTimer.start(movingJPEG ? MotionPause : RecentChangeTimeout);
+ }
+ 
+ void EncodeManager::writeLosslessRefresh(const Region& req, const PixelBuffer* pb,
+@@ -314,14 +331,25 @@
+                              const RenderedCursor* renderedCursor)
+ {
+     int nRects;
+-    Region changed, cursorRegion;
++    Region changed, cursorRegion, moving;
++    bool onlyMoving;
+ 
+     updates++;
+ 
+-    prepareEncoders(allowLossy);
++    // Without LastRect the rects must be counted before they are chosen
++    onlyMoving = movingJPEG && encoders[encoderTightJPEG]->isSupported() &&
++                 conn->client.supportsEncoding(pseudoEncodingLastRect) &&
++                 conn->client.subsampling != subsampleGray;
+ 
++    prepareEncoders(allowLossy && !onlyMoving);
++
+     changed = changed_;
+ 
++    if (allowLossy && onlyMoving) {
++      noteChanges(changed, pb);
++      moving = findMovingPictures(changed, pb);
++    }
++
+     if (!conn->client.supportsEncoding(encodingCopyRect))
+       changed.assign_union(copied);
+ 
+@@ -332,6 +360,7 @@
+     if (renderedCursor != nullptr) {
+       cursorRegion = changed.intersect(renderedCursor->getEffectiveRect());
+       changed.assign_subtract(renderedCursor->getEffectiveRect());
++      moving.assign_subtract(renderedCursor->getEffectiveRect());
+     }
+ 
+     if (conn->client.supportsEncoding(pseudoEncodingLastRect))
+@@ -349,6 +378,13 @@
+     if (conn->client.supportsEncoding(encodingCopyRect))
+       writeCopyRects(copied, copyDelta);
+ 
++    if (!moving.is_empty()) {
++      prepareEncoders(true);
++      writeRects(moving, pb);
++      prepareEncoders(false);
++      changed.assign_subtract(moving);
++    }
++
+     /*
+      * We start by searching for solid rects, which are then removed
+      * from the changed region.
+@@ -362,6 +398,135 @@
+     conn->writer()->writeFramebufferUpdateEnd();
+ }
+ 
++void EncodeManager::noteChanges(const Region& changed, const PixelBuffer* pb)
++{
++  int w = (pb->width() + MotionTile - 1) / MotionTile;
++  int h = (pb->height() + MotionTile - 1) / MotionTile;
++  std::vector<Rect> rects;
++  std::vector<bool> seen(w * h);
++  std::chrono::steady_clock::time_point now;
++
++  if (w != motionWidth || h != motionHeight) {
++    motion.assign(w * h, Motion());
++    motionWidth = w;
++    motionHeight = h;
++  }
++
++  now = std::chrono::steady_clock::now();
++  changed.get_rects(&rects);
++  for (const Rect& r : rects) {
++    for (int y = r.tl.y / MotionTile; y <= (r.br.y - 1) / MotionTile; y++) {
++      for (int x = r.tl.x / MotionTile; x <= (r.br.x - 1) / MotionTile; x++) {
++        if (seen[y * w + x])
++          continue;
++        seen[y * w + x] = true;
++        Motion& m = motion[y * w + x];
++        if (now - m.last > std::chrono::milliseconds(MotionPause))
++          m = Motion();
++        m.streak++;
++        m.last = now;
++      }
++    }
++  }
++}
++
++// Text and drawings mostly repeat the colour of the pixel to the left, and
++// pictures rarely do
++static bool looksLikePicture(const PixelBuffer* pb, const Rect& r)
++{
++  int stride, differ = 0;
++  const uint32_t* data = (const uint32_t*)pb->getBuffer(r, &stride);
++
++  for (int y = 0; y < r.height(); y += 2)
++    for (int x = 1; x < r.width(); x++)
++      differ += data[y * stride + x] != data[y * stride + x - 1];
++
++  return differ * 2 > (r.height() + 1) / 2 * (r.width() - 1);
++}
++
++Region EncodeManager::findMovingPictures(const Region& changed,
++                                         const PixelBuffer* pb)
++{
++  const int w = motionWidth, h = motionHeight;
++  // 1: moving, 2: and has looked like a picture
++  std::vector<char> state(w * h, 0);
++  std::vector<bool> lookNow(w * h, false);
++  std::vector<Rect> rects;
++  std::vector<int> group;
++  Region found;
++
++  if (pb->getPF().bpp != 32)
++    return found;
++
++  changed.get_rects(&rects);
++  for (const Rect& r : rects) {
++    for (int y = r.tl.y / MotionTile; y <= (r.br.y - 1) / MotionTile; y++) {
++      for (int x = r.tl.x / MotionTile; x <= (r.br.x - 1) / MotionTile; x++) {
++        int i = y * w + x;
++        Rect t;
++        if (state[i] || motion[i].streak < MotionStreak)
++          continue;
++        t.setXYWH(x * MotionTile, y * MotionTile, MotionTile, MotionTile);
++        // Once a picture, always a picture until it stops moving, so that
++        // plain parts of a video don't come and go
++        lookNow[i] = looksLikePicture(pb, t.intersect(pb->getRect()));
++        if (lookNow[i])
++          motion[i].picture = true;
++        state[i] = motion[i].picture ? 2 : 1;
++      }
++    }
++  }
++
++  // Gather touching moving squares. A group is a moving picture if enough of
++  // its squares look like one, and is then sent as one rectangle.
++  for (int first = 0; first < w * h; first++) {
++    if (state[first] != 1 && state[first] != 2)
++      continue;
++
++    int x1 = w, y1 = h, x2 = 0, y2 = 0;
++    int pictures = state[first] == 2, now = lookNow[first];
++    group.assign(1, first);
++    state[first] = 3;
++    for (size_t n = 0; n < group.size(); n++) {
++      int x = group[n] % w, y = group[n] / w;
++      x1 = __rfbmin(x1, x); x2 = __rfbmax(x2, x + 1);
++      y1 = __rfbmin(y1, y); y2 = __rfbmax(y2, y + 1);
++      for (int ny = __rfbmax(0, y - 1); ny <= __rfbmin(h - 1, y + 1); ny++) {
++        for (int nx = __rfbmax(0, x - 1); nx <= __rfbmin(w - 1, x + 1); nx++) {
++          if (state[ny * w + nx] == 1 || state[ny * w + nx] == 2) {
++            pictures += state[ny * w + nx] == 2;
++            now += lookNow[ny * w + nx];
++            state[ny * w + nx] = 3;
++            group.push_back(ny * w + nx);
++          }
++        }
++      }
++    }
++
++    if (pictures < MotionMinTiles || pictures * 3 < (int)group.size())
++      continue;
++
++    // A new page can replace a video. Its text must not become JPEG.
++    if (now * 6 < (int)group.size())
++      continue;
++
++    if ((int)group.size() * 2 >= (x2 - x1) * (y2 - y1)) {
++      found.assign_union(Rect(x1 * MotionTile, y1 * MotionTile,
++                              x2 * MotionTile, y2 * MotionTile)
++                         .intersect(pb->getRect()));
++    } else {
++      for (int i : group) {
++        Rect t;
++        t.setXYWH(i % w * MotionTile, i / w * MotionTile,
++                  MotionTile, MotionTile);
++        found.assign_union(t.intersect(pb->getRect()));
++      }
++    }
++  }
++
++  return found;
++}
++
+ void EncodeManager::prepareEncoders(bool allowLossy)
+ {
+   enum EncoderClass solid, bitmap, bitmapRLE;
+@@ -378,7 +543,7 @@
+ 
+   allowJPEG = conn->client.pf().bpp >= 16;
+   if (!allowLossy) {
+-    if (encoders[encoderTightJPEG]->losslessQuality == -1)
++    if (encoders[encoderTightJPEG]->losslessQuality == -1 || movingJPEG)
+       allowJPEG = false;
+   }
+ 
+--- a/common/rfb/EncodeManager.h
++++ b/common/rfb/EncodeManager.h
+@@ -24,6 +24,8 @@
+ 
+ #include <stdint.h>
+ 
++#include <chrono>
++
+ #include <rfb/PixelBuffer.h>
+ #include <rfb/Region.h>
+ #include <rfb/Timer.h>
+@@ -69,6 +71,9 @@
+                   const RenderedCursor* renderedCursor);
+     void prepareEncoders(bool allowLossy);
+ 
++    void noteChanges(const Region& changed, const PixelBuffer* pb);
++    Region findMovingPictures(const Region& changed, const PixelBuffer* pb);
++
+     Region getLosslessRefresh(const Region& req, size_t maxUpdateSize);
+ 
+     int computeNumRects(const Region& changed);
+@@ -120,6 +125,15 @@
+ 
+     Timer recentChangeTimer;
+ 
++    // How often each small square of the screen has changed lately
++    struct Motion {
++      std::chrono::steady_clock::time_point last;
++      int streak = 0;
++      bool picture = false;
++    };
++    std::vector<Motion> motion;
++    int motionWidth, motionHeight;
++
+     struct EncoderStats {
+       unsigned rects;
+       unsigned long long bytes;

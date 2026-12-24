@@ -1,0 +1,24 @@
+#!/bin/sh
+# Give the chromium program its own icon, on your desktop only. Needs no root.
+# usage: install-icon [-remove]
+# IRIX 6.5 keeps personal icons in ~/.desktop-HOSTNAME/filetype.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+here=`dirname "$0"`
+to=$HOME/.desktop-`hostname`/filetype
+if test "$1" = -remove; then
+	rm -f "$to/chromium.ftr" "$to/chromium.fti"
+	# With no other personal icons left, take away the rest too.
+	if ls "$to"/*.ftr >/dev/null 2>&1; then :; else
+		rm -f "$to/desktop.otr"
+		cmp -s "$to/Makefile" /usr/lib/filetype/Makefile.personal && rm -f "$to/Makefile"
+		rmdir "$to" 2>/dev/null
+		exit 0
+	fi
+else
+	mkdir -p "$to" || exit 1
+	test -f "$to/Makefile" || cp /usr/lib/filetype/Makefile.personal "$to/Makefile" || exit 1
+	cp "$here/chromium.fti" "$to/chromium.fti" || exit 1
+	sed "s|FOLDER|$to|" "$here/chromium.ftr" > "$to/chromium.ftr" || exit 1
+fi
+cd "$to" && make

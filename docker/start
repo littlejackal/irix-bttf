@@ -1,0 +1,58 @@
+#!/bin/sh
+# Container entry point. It shows the browser in one of two ways:
+# - DISPLAY is set: a viewer in this container opens a window on that X display.
+# - A key is mounted at /run/secrets/browser-key: wait for the launcher on the
+#   SGI, which opens its own viewer. See docs/launcher.md.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+set -eu
+target=${DISPLAY:-}
+key=/run/secrets/browser-key
+password=$HOME/.config/vnc-password
+if [ -z "$target" ] && [ ! -e "$key" ]; then
+	echo "start: set DISPLAY to an X display, or mount a key at $key" >&2
+	exit 1
+fi
+if [ -n "$target" ] && [ "$(id -u)" = 0 ]; then
+	echo "start: leave out \"--user root\" when DISPLAY is set, it is only for the launcher" >&2
+	exit 1
+elif [ "$(id -u)" = 0 ]; then
+	# Only root may read the key. Open it, then carry on as the browser's user.
+	export HOME=/home/browser KEY_IS_OPEN=1
+	exec setpriv --reuid=browser --regid=browser --init-groups --inh-caps=-all \
+		--bounding-set=-all --no-new-privs "$0" "$@" < "$key"
+elif [ -z "$target" ] && [ -z "${KEY_IS_OPEN:-}" ]; then
+	echo "start: the launcher needs \"docker run --user root\", to read the key" >&2
+	exit 1
+fi
+export DISPLAY=:1
+
+# Left over when a stopped container is started again.
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 "$HOME/.config/irix-look/xsettingsd.pid"
+
+if [ -n "$target" ]; then
+	access="-localhost -SecurityTypes None"
+else
+	serve-launcher --check "$password"
+	access="-localhost=0 -SecurityTypes VncAuth -PasswordFile $password"
+fi
+# shellcheck disable=SC2086
+Xvnc :1 -geometry "${GEOMETRY:-1280x960}" -depth 24 $access \
+	-AlwaysShared -FrameRate 60 -CompareFB 1 &
+display=$!
+until xdpyinfo >/dev/null 2>&1; do
+	if ! kill -0 "$display" 2>/dev/null; then
+		echo "start: the browser's display could not start; is GEOMETRY right?" >&2
+		exit 1
+	fi
+	sleep 0.2
+done
+openbox &
+
+if [ -z "$target" ]; then
+	announce-title :1 &
+	exec serve-launcher "$password" "$@"
+fi
+apply-palette || echo "start: could not apply the palette" >&2
+start-chromium "$@" &
+exec show-browser "$target"

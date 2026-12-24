@@ -1,0 +1,6 @@
+! Deliberately unreadable: used to check that the theme corrects it.
+BasicBackground:        #8a9a5a
+TextForeground:         #9aa06a
+TextFieldBackground:    #a0a870
+TextSelectedBackground: #c0c060
+TextSelectedForeground: #d8d890

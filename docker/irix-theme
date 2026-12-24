@@ -1,0 +1,428 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+"""Turn an IRIX-style palette file into a Chromium theme.
+
+The palette is a list of "Name: value" lines that uses the symbolic colour
+names from SGI's IRIX Interactive Desktop Integration Guide, so it does not
+depend on any one browser. "#define Name value" lines are accepted too.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULTS = {
+    "BasicBackground": "#bcbcbc",
+    "TextForeground": "#000000",
+    "TextFieldBackground": "#d8c4bc",
+    "TextSelectedBackground": "#2f6f6f",
+    "TextSelectedForeground": "#ffffff",
+    "ObliqueLabelFont": "Nimbus Sans Bold Italic 10",
+}
+OPTIONAL = ("ScrollBarTroughColor", "ScrollBarControlBackground", "ButtonBackground")
+MIN_TEXT_CONTRAST = 4.5
+MIN_DISABLED_CONTRAST = 3.0
+UI_LANGUAGE = "MNX"  # OpenType's name for Manx, which start-chromium sets as LC_CTYPE.
+
+
+def parse_color(text):
+    """Parse #rgb, #rrggbb, #rrrrggggbbbb or rgb:r/g/b. Return a tuple or None."""
+    m = re.fullmatch(r"#([0-9a-fA-F]+)", text)
+    if m and len(m[1]) in (3, 6, 9, 12):
+        n = len(m[1]) // 3
+        parts = [m[1][i * n:(i + 1) * n] for i in range(3)]
+    else:
+        m = re.fullmatch(r"rgb:([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})/([0-9a-fA-F]{1,4})", text)
+        if not m:
+            return None
+        parts = m.groups()
+    return tuple(round(int(p, 16) * 255 / (16 ** len(p) - 1)) for p in parts)
+
+
+def to_hex(c):
+    return "#%02x%02x%02x" % c
+
+
+def mix(a, b, amount):
+    return tuple(round(x + (y - x) * amount) for x, y in zip(a, b))
+
+
+def luminance(c):
+    def channel(v):
+        v /= 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+    return 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+
+
+def contrast(a, b):
+    hi, lo = sorted((luminance(a), luminance(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def readable(fg, bg, minimum=MIN_TEXT_CONTRAST):
+    """Return fg, moved towards black or white only as far as readability needs."""
+    if contrast(fg, bg) >= minimum:
+        return fg
+    end = max(((0, 0, 0), (255, 255, 255)), key=lambda c: contrast(c, bg))
+    for step in range(1, 21):
+        candidate = mix(fg, end, step / 20)
+        if contrast(candidate, bg) >= minimum:
+            return candidate
+    return end
+
+
+def read_palette(path, warn):
+    """Read a palette file. Bad or missing entries are left out."""
+    known = set(DEFAULTS) | set(OPTIONAL) | {"FontAntialiasing"}
+    found = {}
+    try:
+        if path == "-":
+            text = sys.stdin.buffer.read().decode("utf-8", "replace")
+        else:
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError as e:
+        warn(f"cannot read {path} ({e.strerror}); using the default palette")
+        return found
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.strip()
+        m = re.match(r"#\s*define\s+(\w+)\s+(.+)$", line) or re.match(r"(\w+)\s*:\s*(.+)$", line)
+        if not m or m[1] not in known:
+            continue
+        name, value = m[1], m[2].split("!")[0].strip()
+        if name == "FontAntialiasing":
+            if value.lower() in ("on", "off"):
+                found[name] = value.lower()
+            else:
+                warn(f"line {number}: {name} should be on or off ({value}); ignored")
+        elif name.endswith("Font"):
+            if re.fullmatch(r"[\w .-]+ \d{1,2}", value):
+                found[name] = value
+            else:
+                warn(f"line {number}: {name} should look like 'Nimbus Sans Bold Italic 10'; ignored")
+        elif parse_color(value):
+            found[name] = to_hex(parse_color(value))
+        else:
+            warn(f"line {number}: {name} is not a colour I understand ({value}); ignored")
+    return found
+
+
+def resolve(found, warn):
+    """Fill gaps and make every text colour readable on its background."""
+    given = {k: parse_color(v) for k, v in found.items() if not k.startswith("Font") and not k.endswith("Font")}
+    base = {k: parse_color(v) for k, v in DEFAULTS.items() if not k.endswith("Font")}
+    c = {}
+    c["bg"] = given.get("BasicBackground", base["BasicBackground"])
+    dark = luminance(c["bg"]) < 0.18
+    black, white = (0, 0, 0), (255, 255, 255)
+
+    def text(label, wanted, bg, minimum=MIN_TEXT_CONTRAST):
+        fixed = readable(wanted, bg, minimum)
+        if fixed != wanted and label:
+            warn(f"{label} {to_hex(wanted)} is hard to read on {to_hex(bg)}; using {to_hex(fixed)}")
+        return fixed
+
+    fg = given.get("TextForeground", base["TextForeground"])
+    c["fg"] = text("TextForeground" if "TextForeground" in given else None, fg, c["bg"])
+    if "TextFieldBackground" in given:
+        c["field"] = given["TextFieldBackground"]
+    elif "BasicBackground" in given:
+        c["field"] = mix(c["bg"], black if dark else white, 0.35)
+    else:
+        c["field"] = base["TextFieldBackground"]
+    c["field_fg"] = text(None, fg, c["field"])
+    c["sel"] = given.get("TextSelectedBackground", base["TextSelectedBackground"])
+    sel_fg = given.get("TextSelectedForeground", base["TextSelectedForeground"])
+    c["sel_fg"] = text("TextSelectedForeground" if "TextSelectedForeground" in given else None,
+                       sel_fg, c["sel"])
+    c["button"] = given.get("ButtonBackground", c["bg"])
+    c["button_fg"] = text(None, fg, c["button"])
+    c["light"] = mix(c["bg"], white, 0.35 if dark else 0.7)
+    c["shadow"] = mix(c["bg"], black, 0.5)
+    c["hover"] = mix(c["bg"], white, 0.12 if dark else 0.3)
+    c["hover_fg"] = text(None, fg, c["hover"])
+    c["strip"] = mix(c["bg"], black, 0.18)
+    c["strip_fg"] = text(None, fg, c["strip"])
+    c["thumb"] = given.get("ScrollBarControlBackground", c["bg"])
+    c["trough"] = given.get("ScrollBarTroughColor", c["thumb"])
+    # The shades that IRIX's own scrollbars use.
+    c["trough_dark"] = mix(c["trough"], black, 0.5)
+    for part in ("thumb", "button"):
+        c[part + "_light"] = mix(c[part], white, 0.5)
+        c[part + "_shadow"] = mix(c[part], black, 0.25)
+    c["arrow"] = mix(c["button"], black, 0.5)
+    if contrast(c["arrow"], c["button"]) < 2:
+        c["arrow"] = mix(c["button"], white, 0.5)
+    c["disabled"] = readable(mix(c["fg"], c["bg"], 0.45), c["bg"], MIN_DISABLED_CONTRAST)
+    c["link"] = readable(c["sel"], c["bg"])
+    font = found.get("ObliqueLabelFont", DEFAULTS["ObliqueLabelFont"])
+    return {k: to_hex(v) for k, v in c.items()}, font
+
+
+GTK_CSS = """\
+* {{ color:{fg}; border-radius:0; box-shadow:none; text-shadow:none; background-image:none; }}
+*:disabled {{ color:{disabled}; }}
+window, .background, dialog, box, statusbar {{ background-color:{bg}; }}
+menubar, headerbar, .titlebar, headerbar.header-bar.titlebar {{ background-color:{strip}; border:0 solid {shadow}; color:{strip_fg}; }}
+menubar label.title, headerbar label.title {{ color:{strip_fg}; }}
+button, .button {{ background-color:{button}; color:{button_fg}; border:2px solid; border-color:{light} {shadow} {shadow} {light}; padding:3px 8px; }}
+button label, button image {{ color:{button_fg}; }}
+button:hover {{ background-color:{hover}; }}
+button:active, button:checked {{ background-color:{strip}; border-color:{shadow} {light} {light} {shadow}; }}
+button.default, button.suggested-action {{ background-color:{sel}; }}
+button.default label, button.suggested-action label {{ color:{sel_fg}; }}
+button.flat {{ background-color:transparent; border-color:transparent; }}
+button.flat image {{ color:{fg}; }}
+entry, textview, textview.view, textview text {{ background-color:{field}; color:{field_fg}; }}
+entry {{ border:2px solid; border-color:{shadow} {light} {light} {shadow}; }}
+entry:focus {{ border-color:{sel}; }}
+selection, *:selected {{ background-color:{sel}; color:{sel_fg}; }}
+*:selected label {{ color:{sel_fg}; }}
+menu, .menu, .context-menu {{ background-color:{bg}; border:2px solid; border-color:{light} {shadow} {shadow} {light}; padding:2px; }}
+menuitem, menu menuitem {{ padding:3px 10px; border:2px solid transparent; }}
+menuitem:hover, menu menuitem:hover, menuitem:selected {{ background-color:{hover}; color:{hover_fg}; border-color:{light} {shadow} {shadow} {light}; }}
+menuitem:hover label, menuitem:hover * {{ color:{hover_fg}; background-color:transparent; }}
+separator {{ background-color:{shadow}; min-height:1px; min-width:1px; border-bottom:1px solid {light}; margin:3px 0; }}
+label.link:link, *:link {{ color:{link}; }}
+scrollbar, scrollbar trough {{ background-color:{trough}; }}
+scrollbar slider {{ background-color:{thumb}; min-width:12px; min-height:24px; }}
+tooltip, tooltip.background {{ background-color:{field}; border:1px solid {shadow}; }}
+tooltip label {{ color:{field_fg}; }}
+notebook tab:checked {{ background-color:{bg}; }}
+frame border, frame > border {{ border:1px solid {shadow}; }}
+treeview.view {{ background-color:{bg}; }}
+treeview.view:selected {{ background-color:{sel}; color:{sel_fg}; }}
+scale trough {{ background-color:{trough}; }}
+scale highlight {{ background-color:{sel}; }}
+"""
+
+
+# Chromium can open its first page before it loads the extension.
+FIRST_PAGE_JS = """\
+async function style() {
+  for (const tab of await chrome.tabs.query({}))
+    chrome.scripting.insertCSS({target: {tabId: tab.id, allFrames: true},
+                                files: ["scrollbars.css"]}).catch(() => {});
+}
+chrome.runtime.onInstalled.addListener(style);
+chrome.runtime.onStartup.addListener(style);
+"""
+
+
+def svg(width, height, shapes, turned):
+    """An SVG of (x, y, width, height, colour) boxes, as a CSS image. Turned swaps x and y."""
+    if turned:
+        width, height = height, width
+        shapes = [(y, x, h, w, color) for x, y, w, h, color in shapes]
+    paths = "".join(f"%3Cpath fill='%23{color[1:]}' d='M{x} {y}h{w}v{h}h-{w}z'/%3E"
+                    for x, y, w, h, color in shapes)
+    return ("url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' "
+            f"width='{width}' height='{height}' shape-rendering='crispEdges'%3E{paths}%3C/svg%3E\")")
+
+
+def scrollbar_css(c):
+    """Scrollbars like those of IRIX's own programs: 18 pixels wide, in a 1-pixel frame."""
+    light, shadow = c["thumb_light"], c["thumb_shadow"]
+    frame = [(0, 0, 1, 18, light), (17, 0, 1, 18, shadow)]
+    # Rows of an arrow, from the point: x and width.
+    arrow = [(8, 2), (8, 2), (7, 4), (7, 4), (6, 6), (6, 6), (5, 8), (5, 8)]
+    face = [(1, 1, 16, 16, c["button"]), (1, 1, 16, 1, c["button_light"]),
+            (1, 1, 1, 16, c["button_light"]), (16, 2, 1, 15, c["button_shadow"]),
+            (2, 16, 15, 1, c["button_shadow"])]
+    first = frame + [(0, 0, 18, 1, light)] + face + [(1, 17, 16, 1, c["button_shadow"])] + [
+        (x, 4 + i, w, 1, c["arrow"]) for i, (x, w) in enumerate([(8, 1)] + arrow)]
+    last = frame + face + [(1, 0, 16, 1, c["button_light"]), (1, 17, 17, 1, shadow)] + [
+        (x, 12 - i, w, 1, c["arrow"]) for i, (x, w) in enumerate(arrow + [(4, 9)])]
+    top = [(0, 0, 18, 3, light), (1, 0, 16, 1, c["trough_dark"]), (17, 0, 1, 3, shadow),
+           (16, 2, 1, 1, shadow)]
+    bottom = [(0, 0, 18, 3, shadow), (0, 0, 3, 1, light), (0, 1, 2, 1, light), (0, 2, 1, 1, light),
+              (1, 2, 16, 1, c["trough_dark"])]
+    grip = [(0, y + i, 14, 1, color) for y in (0, 4, 8) for i, color in enumerate(("#ffffff", "#000000"))]
+
+    css = ["html,*{scrollbar-color:auto!important;scrollbar-width:auto!important}",
+           "::-webkit-scrollbar{width:18px!important;height:18px!important}",
+           "::-webkit-scrollbar-corner{background:%s!important}" % c["thumb"],
+           "::-webkit-scrollbar-button:single-button{display:block!important;width:18px;height:18px}"]
+    for way, turned, side in (("vertical", False, "90deg"), ("horizontal", True, "180deg")):
+        def image(width, height, shapes):
+            return svg(width, height, shapes, turned)
+
+        def across(edge, middle):
+            return (f"linear-gradient({side},{light} {edge}px,{middle} {edge}px {18 - edge}px,"
+                    f"{shadow} {18 - edge}px)")
+        start, end = ("left", "right") if turned else ("top", "bottom")
+        css += [
+            f"::-webkit-scrollbar-track:{way}{{background:{across(1, c['trough'])}!important}}",
+            f"::-webkit-scrollbar-thumb:{way}{{border:0!important;border-radius:0!important;"
+            f"min-{'width' if turned else 'height'}:36px;background:"
+            f"{image(14, 10, grip)} center no-repeat,{image(18, 3, top)} {start} no-repeat,"
+            f"{image(18, 3, bottom)} {end} no-repeat,{across(3, c['thumb'])}!important}}",
+            f"::-webkit-scrollbar-button:single-button:{way}:decrement"
+            f"{{background:{image(18, 18, first)}!important}}",
+            f"::-webkit-scrollbar-button:single-button:{way}:increment"
+            f"{{background:{image(18, 18, last)}!important}}",
+        ]
+    return "\n".join(css) + "\n"
+
+
+def font_settings(antialias):
+    """Fontconfig's settings, which Chromium follows for pages and for its own text."""
+    if antialias:
+        # Leave the choice of fonts as it would be without Liberation installed.
+        rules = "<selectfont><rejectfont><glob>/usr/share/fonts/truetype/liberation*</glob></rejectfont></selectfont>"
+    else:
+        # Without antialiasing only strongly hinted fonts look tidy, as Liberation's do.
+        plain = "".join(f'<edit name="{name}" mode="assign">{value}</edit>' for name, value in (
+            ("antialias", "<bool>false</bool>"), ("hinting", "<bool>true</bool>"),
+            ("hintstyle", "<const>hintfull</const>"), ("rgba", "<const>none</const>")))
+        rules = "\n".join(
+            f'<match target="pattern"><test name="family"><string>{old}</string></test>'
+            f'<edit name="family" mode="prepend" binding="same"><string>Liberation {new}</string></edit></match>'
+            for new, names in (("Sans", ("sans-serif", "Arial", "Helvetica")),
+                               ("Serif", ("serif", "Times New Roman", "Times")),
+                               ("Mono", ("monospace", "Courier New", "Courier"))) for old in names)
+        rules += "".join(f'\n<match target="{target}">{plain}</match>' for target in ("pattern", "font"))
+    return f'<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n<fontconfig>\n{rules}\n</fontconfig>\n'
+
+
+def regular_for_pages(font, regular):
+    """Make web pages see another face of the font than Chromium's own text does.
+
+    Pages that ask for system-ui get the desktop font, and CSS can't change that. But
+    Chromium shapes its own text in the language of LC_CTYPE, and pages in theirs. So this
+    makes the regular face the normal one, and swaps in the wanted face for UI_LANGUAGE.
+    """
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+    from fontTools.misc.psCharStrings import T2CharString
+    regular["CFF "].cff.desubroutinize()
+    source, top = regular["CFF "].cff.topDictIndex[0], font["CFF "].cff.topDictIndex[0]
+    top.CharStrings.values()  # Reads them all, before the order changes.
+    names = font.getBestCmap()
+    pages = {}
+    for code, name in regular.getBestCmap().items():
+        if code not in names or name in pages:
+            continue
+        new = pages[name] = name + ".page"
+        top.CharStrings.charStringsIndex.append(T2CharString(
+            program=source.CharStrings[name].program, private=top.Private, globalSubrs=top.GlobalSubrs))
+        top.CharStrings.charStrings[new] = len(top.CharStrings.charStringsIndex) - 1
+        top.charset.append(new)
+        font["hmtx"][new] = regular["hmtx"][name]
+    font.setGlyphOrder(top.charset)
+    font["maxp"].numGlyphs = len(top.charset)
+    swaps = {}
+    for table in font["cmap"].tables:
+        for code, name in table.cmap.items():
+            other = pages.get(regular.getBestCmap().get(code))
+            if other and swaps.setdefault(other, name) == name:
+                table.cmap[code] = other
+    rules = "\n".join(f"sub {a} by {b};" for a, b in swaps.items())
+    scripts = " ".join(f"script {s}; language {UI_LANGUAGE} exclude_dflt; lookup ui;"
+                       for s in ("latn", "cyrl", "grek"))
+    addOpenTypeFeaturesFromString(font, f"""languagesystem DFLT dflt;
+        lookup ui {{ {rules} }} ui;
+        feature locl {{ {scripts} }} locl;""", tables=["GSUB"])
+
+
+def make_font(spec, folder, warn):
+    """Chromium ignores bold and italic in the desktop font setting, so write a
+    copy of the wanted face under its own family name. Return the font setting."""
+    face, size = spec.rsplit(" ", 1)
+    styles = {"bold": "bold", "italic": "italic", "oblique": "italic"}
+    words = face.split()
+    wanted = set()
+    while len(words) > 1 and words[-1].lower() in styles:
+        wanted.add(styles[words.pop().lower()])
+    family = " ".join(words)
+    if not wanted:
+        return f"{family} {size}"
+    query = family + (":bold" if "bold" in wanted else "") + (":italic" if "italic" in wanted else "")
+    try:
+        from fontTools.ttLib import TTFont
+        path, got = subprocess.run(["fc-match", "-f", "%{file}\n%{family}", query + ":fontformat=CFF"],
+                                   capture_output=True, text=True, check=True).stdout.split("\n", 1)
+        if family.lower() not in got.lower():
+            warn(f"font {family} is not installed; using {got}")
+        new = "IrixUI " + hashlib.sha1((path + query).encode()).hexdigest()[:6]
+        font = TTFont(path, fontNumber=0)
+        plain = subprocess.run(["fc-match", "-f", "%{file}", family + ":fontformat=CFF"],
+                               capture_output=True, text=True, check=True).stdout
+        if plain != path and "CFF " in font:
+            regular_for_pages(font, TTFont(plain, fontNumber=0))
+        for record in font["name"].names:
+            if record.nameID in (1, 4, 16):
+                record.string = new
+            elif record.nameID in (2, 17):
+                record.string = "Regular"
+            elif record.nameID == 6:
+                record.string = new.replace(" ", "")
+        font["OS/2"].usWeightClass = 400
+        font["OS/2"].fsSelection = 0x40
+        font["head"].macStyle = 0
+        font["post"].italicAngle = 0
+        if "CFF " in font:
+            cff = font["CFF "].cff
+            cff.fontNames = [new.replace(" ", "")]
+            top = cff.topDictIndex[0]
+            top.FamilyName = top.FullName = new
+            top.Weight = "Regular"
+            top.ItalicAngle = 0
+        folder.mkdir(parents=True, exist_ok=True)
+        font.save(folder / (new.replace(" ", "") + Path(path).suffix))
+        subprocess.run(["fc-cache", str(folder)], check=False)
+        return f"{new} {size}"
+    except Exception as e:  # a missing font must never stop the browser
+        warn(f"could not prepare the font ({e}); using {family}")
+        return f"{family} {size}"
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".new")
+    temporary.write_text(text)
+    os.replace(temporary, path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("palette", nargs="?", default="", help="palette file, or - for standard input; the default palette if left out")
+    parser.add_argument("--home", default=os.environ.get("HOME", "."), help="home folder of the browser user")
+    args = parser.parse_args()
+
+    def warn(message):
+        print("irix-theme: " + message, file=sys.stderr)
+
+    home = Path(args.home)
+    found = read_palette(args.palette, warn) if args.palette else {}
+    colors, font_spec = resolve(found, warn)
+    css = GTK_CSS.format(**colors)
+    # A new name for each palette makes a running Chromium notice the change.
+    name = "IrixLook-" + hashlib.sha1(css.encode()).hexdigest()[:8]
+    antialias = found.get("FontAntialiasing") != "off"
+    write(home / ".config/fontconfig/fonts.conf", font_settings(antialias))
+    font = make_font(font_spec, home / ".local/share/fonts", warn)
+
+    write(home / ".themes" / name / "gtk-3.0/gtk.css", css)
+    write(home / ".config/gtk-3.0/settings.ini",
+          f"[Settings]\ngtk-theme-name={name}\ngtk-font-name={font}\n" + ("" if antialias else
+          "gtk-xft-antialias=0\ngtk-xft-hinting=1\ngtk-xft-hintstyle=hintfull\ngtk-xft-rgba=none\n"))
+    write(home / ".config/irix-look/xsettingsd.conf",
+          f'Net/ThemeName "{name}"\nGtk/FontName "{font}"\n' + ("" if antialias else
+          'Xft/Antialias 0\nXft/Hinting 1\nXft/HintStyle "hintfull"\nXft/RGBA "none"\n'))
+    write(home / ".config/irix-look/scrollbars/scrollbars.css", scrollbar_css(colors))
+    write(home / ".config/irix-look/scrollbars/first-page.js", FIRST_PAGE_JS)
+    write(home / ".config/irix-look/scrollbars/manifest.json", json.dumps({
+        "manifest_version": 3, "name": "IRIX-style scrollbars", "version": "2",
+        "permissions": ["scripting"], "host_permissions": ["<all_urls>"],
+        "background": {"service_worker": "first-page.js"},
+        "content_scripts": [{"matches": ["<all_urls>"], "css": ["scrollbars.css"],
+                             "run_at": "document_start", "all_frames": True}]}, indent=1) + "\n")
+    print(name)
+
+
+if __name__ == "__main__":
+    main()

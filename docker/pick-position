@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+"""Print an X geometry (+X+Y) that centers a window on one monitor.
+
+usage: pick-position TARGET_DISPLAY SOURCE_DISPLAY
+
+The window is as big as the source display. It goes on the monitor that the
+mouse is on, so that it doesn't open across the gap between two.
+"""
+import sys
+
+from Xlib import error
+from Xlib.display import Display
+
+
+def guess_monitors(width, height):
+    """Split a wide desktop evenly, for servers that don't list monitors."""
+    count = max(1, round(width / height / 1.6))
+    return [(i * width // count, 0, width // count, height) for i in range(count)]
+
+
+def position(monitors, pointer, size):
+    x, y = pointer
+    for mx, my, mw, mh in monitors:
+        if mx <= x < mx + mw and my <= y < my + mh:
+            break
+    else:
+        mx, my, mw, mh = monitors[0]
+    return mx + max(0, (mw - size[0]) // 2), my + max(0, (mh - size[1]) // 2)
+
+
+def monitors(d):
+    screen = d.screen()
+    found = []
+    if d.has_extension("XINERAMA"):
+        try:
+            found = [(s.x, s.y, s.width, s.height) for s in d.xinerama_query_screens().screens]
+        except (error.XError, AttributeError):
+            pass
+    if len(found) > 1:
+        return found
+    return guess_monitors(screen.width_in_pixels, screen.height_in_pixels)
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    target, source = Display(sys.argv[1]), Display(sys.argv[2])
+    pointer = target.screen().root.query_pointer()
+    size = source.screen().width_in_pixels, source.screen().height_in_pixels
+    print("+%d+%d" % position(monitors(target), (pointer.root_x, pointer.root_y), size))
+
+
+if __name__ == "__main__":
+    main()

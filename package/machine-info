@@ -1,0 +1,10 @@
+#!/bin/sh
+# Describe this SGI for a test report. It leaves out names, addresses and serial numbers.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+PATH=$PATH:/sbin:/usr/sbin:/usr/bsd:/usr/bin/X11:/usr/gfx
+export PATH
+echo "== IRIX";     uname -r; uname -R 2>/dev/null
+echo "== Hardware"; hinv | grep -v -i serial
+echo "== Graphics"; gfxinfo 2>&1
+echo "== Display";  xdpyinfo 2>&1 | sed -e '/^name of display/d'

@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+"""Copy the browser's window title and mouse cursor onto the VNC viewer's window.
+
+usage: mirror-window SOURCE_DISPLAY TARGET_DISPLAY VIEWER_INSTANCE_NAME
+
+The viewer window is found by the instance name in its WM_CLASS, so other
+windows on the target display, including other VNC viewers, are left alone.
+Exits when the viewer window goes away.
+
+Left alone, more than one cursor would show. Xvnc paints one into the picture
+until the mouse first moves, and the viewer paints another: where the mouse is
+by default, or stuck in the top left corner with -x11cursor. So this hides the
+cursor on the browser's display, which leaves neither of them one to paint, and
+gives its shape to the real cursor over the viewer's window.
+"""
+import select
+import sys
+import time
+import unicodedata
+
+from Xlib import X, Xatom, error
+from Xlib.display import Display
+from Xlib.protocol import rq
+
+DEFAULT = "Chromium"
+PUNCTUATION = str.maketrans({
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
+    "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+    "\u2022": "\xb7", "\u2026": "...", "\u20ac": "EUR", "\u2122": "(TM)",
+})
+
+
+def latin1(title):
+    """4Dwm draws WM_NAME as Latin-1, so map what we can and drop the rest."""
+    out = []
+    for ch in unicodedata.normalize("NFC", title).translate(PUNCTUATION):
+        if ord(ch) > 0xFF:
+            ch = unicodedata.normalize("NFKD", ch)
+        out.append(ch.encode("latin-1", "ignore").decode("latin-1"))
+    text = "".join(c for c in "".join(out) if c.isprintable() or c == "\xa0")
+    text = " ".join(text.split())
+    # A title with nothing drawable leaves " - Chromium" behind.
+    return text.removeprefix("- ") or DEFAULT
+
+
+# python-xlib lacks these two XFixes requests.
+class SelectCursorInput(rq.Request):
+    _request = rq.Struct(
+        rq.Card8("opcode"), rq.Opcode(3), rq.RequestLength(),
+        rq.Window("window"), rq.Card32("mask"))
+
+
+class GetCursorImage(rq.ReplyRequest):
+    _request = rq.Struct(rq.Card8("opcode"), rq.Opcode(4), rq.RequestLength())
+    _reply = rq.Struct(
+        rq.ReplyCode(), rq.Pad(1), rq.Card16("sequence_number"), rq.ReplyLength(),
+        rq.Int16("x"), rq.Int16("y"), rq.Card16("width"), rq.Card16("height"),
+        rq.Card16("xhot"), rq.Card16("yhot"), rq.Card32("serial"), rq.Pad(8),
+        rq.List("pixels", rq.Card32Obj))
+
+
+def two_color(image, max_width, max_height):
+    """Reduce an ARGB cursor to what a core X11 cursor can show.
+
+    Returns (width, height, xhot, yhot, opaque points, dark points).
+    """
+    w, h = image.width, image.height
+    scale = min(1, max_width / w, max_height / h)
+    width, height = max(1, int(w * scale)), max(1, int(h * scale))
+    opaque, dark = [], []
+    for y in range(height):
+        for x in range(width):
+            p = image.pixels[int(y / scale) * w + int(x / scale)]
+            alpha, red, green, blue = p >> 24, p >> 16 & 255, p >> 8 & 255, p & 255
+            if alpha < 128:
+                continue
+            opaque.append((x, y))
+            # Colors are premultiplied by alpha.
+            if (red * 30 + green * 59 + blue * 11) / 100 < alpha / 2:
+                dark.append((x, y))
+    xhot = min(int(image.xhot * scale), width - 1)
+    yhot = min(int(image.yhot * scale), height - 1)
+    return width, height, xhot, yhot, opaque, dark
+
+
+class Source:
+    def __init__(self, name, hide_cursor=True):
+        self.d = Display(name)
+        self.d.set_error_handler(lambda *a: None)
+        self.root = self.d.screen().root
+        self.active = self.d.intern_atom("_NET_ACTIVE_WINDOW")
+        self.net_name = self.d.intern_atom("_NET_WM_NAME")
+        self.utf8 = self.d.intern_atom("UTF8_STRING")
+        self.watched = set()
+        self.last = DEFAULT
+        self.root.change_attributes(event_mask=X.PropertyChangeMask)
+        if not hide_cursor:
+            return
+        self.d.xfixes_query_version()
+        self.xfixes = self.d.display.get_extension_major("XFIXES")
+        # Lasts as long as this connection. The shape can still be read.
+        self.root.xfixes_hide_cursor()
+        SelectCursorInput(display=self.d.display, opcode=self.xfixes, window=self.root, mask=1)
+
+    def cursor(self):
+        return GetCursorImage(display=self.d.display, opcode=self.xfixes)
+
+    def title(self):
+        """Title of the active window, or of the window a dialog belongs to."""
+        try:
+            prop = self.root.get_full_property(self.active, X.AnyPropertyType)
+            win_id = prop.value[0] if prop and len(prop.value) else 0
+            if not win_id:
+                return self.last
+            win = self.d.create_resource_object("window", win_id)
+            for _ in range(5):
+                parent = win.get_wm_transient_for()
+                if not parent or parent.id == self.root.id:
+                    break
+                win = parent
+            if win.id not in self.watched:
+                win.change_attributes(event_mask=X.PropertyChangeMask)
+                self.watched.add(win.id)
+            prop = win.get_full_property(self.net_name, self.utf8)
+            if prop:
+                name = prop.value
+                if isinstance(name, bytes):
+                    name = name.decode("utf-8", "replace")
+            else:
+                name = win.get_wm_name() or ""
+            self.last = name.strip() or DEFAULT
+        except error.XError:
+            pass  # The window closed while we were looking at it.
+        return self.last
+
+
+class Viewer:
+    def __init__(self, name, instance):
+        self.d = Display(name)
+        self.d.set_error_handler(lambda *a: None)
+        self.net_name = self.d.intern_atom("_NET_WM_NAME")
+        self.utf8 = self.d.intern_atom("UTF8_STRING")
+        self.win = None
+        deadline = time.time() + 60
+        while not self.win:
+            self.win = self.find(self.d.screen().root, instance, 4)
+            if not self.win:
+                if time.time() > deadline:
+                    sys.exit("mirror-window: viewer window did not appear")
+                time.sleep(0.25)
+        self.win.change_attributes(event_mask=X.StructureNotifyMask)
+
+    def find(self, win, instance, depth):
+        try:
+            for child in win.query_tree().children:
+                cls = child.get_wm_class()
+                if cls and cls[0] == instance:
+                    return child
+                found = depth and self.find(child, instance, depth - 1)
+                if found:
+                    return found
+        except error.XError:
+            pass
+        return None
+
+    def set(self, title):
+        text = latin1(title).encode("latin-1")
+        for atom in (Xatom.WM_NAME, Xatom.WM_ICON_NAME):
+            self.win.change_text_property(atom, Xatom.STRING, text)
+        self.win.change_text_property(self.net_name, self.utf8, title.encode())
+        self.d.flush()
+
+    def set_cursor(self, image):
+        root = self.d.screen().root
+        best = root.query_best_size(X.CursorShape, image.width, image.height)
+        width, height, xhot, yhot, opaque, dark = two_color(
+            image, best.width or 16, best.height or 16)
+        # Drawn as points because bitmap data would depend on the server's bit order.
+        bitmaps = []
+        for points in (dark, opaque):
+            bitmap = root.create_pixmap(width, height, 1)
+            gc = bitmap.create_gc(foreground=0, background=0)
+            bitmap.fill_rectangle(gc, 0, 0, width, height)
+            gc.change(foreground=1)
+            if points:
+                bitmap.poly_point(gc, X.CoordModeOrigin, points)
+            gc.free()
+            bitmaps.append(bitmap)
+        shape, mask = bitmaps
+        cursor = shape.create_cursor(mask, (0, 0, 0), (65535, 65535, 65535), xhot, yhot)
+        self.win.change_attributes(cursor=cursor)
+        cursor.free()  # The window keeps it.
+        shape.free()
+        mask.free()
+        self.d.flush()
+
+    def closed(self):
+        while self.d.pending_events():
+            ev = self.d.next_event()
+            if ev.type == X.DestroyNotify and ev.window.id == self.win.id:
+                return True
+        return False
+
+
+def main():
+    if len(sys.argv) != 4:
+        sys.exit(__doc__)
+    source = Source(sys.argv[1])
+    viewer = Viewer(sys.argv[2], sys.argv[3])
+    shown = shape = None
+    while not viewer.closed():
+        while source.d.pending_events():
+            source.d.next_event()
+        title = source.title()
+        if title != shown:
+            viewer.set(title)
+            shown = title
+        cursor = source.cursor()
+        if cursor.serial != shape:
+            viewer.set_cursor(cursor)
+            shape = cursor.serial
+        # Replies read above can queue events, which select() would not see.
+        if not source.d.pending_events() and not viewer.d.pending_events():
+            select.select([source.d, viewer.d], [], [], 5)
+        time.sleep(0.05)  # Some pages animate these; don't flood the SGI.
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (error.ConnectionClosedError, KeyboardInterrupt):
+        pass

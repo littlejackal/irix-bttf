@@ -1,0 +1,93 @@
+# irix-bttf
+
+![Steve Buscemi with a skateboard: "How do you do, fellow modern browser users"](docs/fellow-modern-browser-users.jpg)
+
+Helping an SGI running IRIX reach the modern web.
+
+A current Chromium runs in a Docker container on a Linux PC and shows its window
+on the SGI. The container does the encryption of web pages, JavaScript and
+rendering. A small program on the SGI draws the window, sends back your mouse and
+keyboard, and gives the browser your own desktop's colours. It needs no root on
+the SGI.
+
+## Not encrypted: trusted networks only
+
+The picture and everything you type cross your network unencrypted. Anyone on
+that network can read along.
+
+- Use it only on a home network that you trust, never over the internet.
+- Don't type passwords into it, and don't use it for banking, mail or anything
+  else that is sensitive.
+
+[How it is protected](docs/launcher.md#how-it-is-protected) says what the key
+does and doesn't do.
+
+## Try it
+
+Download the packages from the
+[releases page](https://github.com/littlejackal/irix-bttf/releases):
+
+1. `irix-bttf-docker` builds and runs the browser. Do this first.
+2. `irix-bttf-sgi` has programs for the SGI that run where you unpack them.
+
+Each has a README that takes you through it. `irix-bttf-source` is the
+source of the SGI programs, which you don't need to use the browser.
+
+The PC needs at least 1 core, 2 GB of memory and a 100 Mb/s network to the SGI:
+[hardware requirements](docs/hardware-requirements.md).
+
+## Status
+
+An early test version. It works on the one SGI it was tested on, a 700 MHz R16000
+with IRIX 6.5.30. Other machines with an R4000 or newer and IRIX 6.5 should work,
+but haven't been tried. IRIX 5.3 is uncertain.
+
+There is no sound, and downloads stay in the container.
+
+## Report a problem
+
+Please [open an issue](https://github.com/littlejackal/irix-bttf/issues).
+Reports from other SGI models help most, also when everything works. Include:
+
+- the package version
+- what you did, what you expected and what happened
+- what `machine-info` in the unpacked SGI package prints about your SGI
+- the processor, memory and system of the machine that runs the container
+
+Issues are public, so look through logs and screenshots first, and never post
+your key.
+
+Found a security problem? Please don't open an issue. Use "Report a
+vulnerability" on the
+[Security page](https://github.com/littlejackal/irix-bttf/security),
+which only the maintainer can read.
+
+## Colours
+
+A palette file sets the colours of the browser's toolbar, tabs and menus:
+[Set the browser's colours](docs/theme.md).
+
+## Launcher
+
+A small IRIX program opens the browser in your own desktop's colours:
+[Open the browser from an SGI](docs/launcher.md).
+
+## Scrolling
+
+The image builds Debian's TigerVNC server with [a patch](docker/tigervnc/) that
+notices when part of the page moved up or down. The SGI then moves the pixels it
+already has, and only the new strip crosses the network. To turn it off, add
+`-ScrollDetection=0` to the `Xvnc` command in [docker/start](docker/start).
+`tests/scroll-detection.sh` checks it with random scrolls.
+
+## Licence
+
+Copyright (C) 2026 littlejackal. This project is free software under the
+[GNU General Public License](COPYING), version 2 or (at your option) any later
+version. It comes without any warranty.
+
+[seccomp.json](tests/display/seccomp.json) is Playwright's, under the
+[Apache License 2.0](package/licences/Apache-2.0.txt). The patches in
+[viewer/](viewer) and [docker/tigervnc/](docker/tigervnc) change TightVNC and
+TigerVNC, which have the same licence as this project and copyright holders of
+their own.

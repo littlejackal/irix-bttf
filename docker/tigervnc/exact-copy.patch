@@ -1,0 +1,22 @@
+Send the exact copy of a stopped video even if a frame was due just then.
+
+The server skipped the copy, and nothing asked for it again if no more of the
+picture changed, so the video stayed blurry.
+
+--- a/common/rfb/VNCSConnectionST.cxx
++++ b/common/rfb/VNCSConnectionST.cxx
+@@ -1082,9 +1082,12 @@
+   //        afford a larger update size
+   nextUpdate = server->msToNextUpdate();
+ 
+-  // Don't bother if we're about to send a real update
+-  if (nextUpdate == 0)
++  // Don't bother if we're about to send a real update. It may turn out
++  // that nothing changed, so look again soon.
++  if (nextUpdate == 0) {
++    losslessTimer.start(10);
+     return;
++  }
+ 
+   // FIXME: Bandwidth estimation without congestion control
+   bandwidth = congestion.getBandwidth();

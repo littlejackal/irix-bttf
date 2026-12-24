@@ -1,0 +1,16 @@
+! Default palette: neutral grey with a rose address box.
+! Copy this file, change the colours, and mount your copy over
+! /etc/irix-theme/palette in the container.
+! Every line is optional. "!" starts a comment.
+
+BasicBackground:            #bcbcbc
+TextForeground:             #000000
+TextFieldBackground:        #d8c4bc
+TextSelectedBackground:     #2f6f6f
+TextSelectedForeground:     #ffffff
+
+! Font for tabs and menus: family, then style, then size in points.
+ObliqueLabelFont:           Nimbus Sans Bold Italic 10
+
+! "off" draws all text without grey edges, like IRIX's own programs.
+FontAntialiasing:           on

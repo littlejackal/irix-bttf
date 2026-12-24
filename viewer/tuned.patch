@@ -1,0 +1,1166 @@
+diff --color=never -ruN a/vncviewer/argsresources.c b/vncviewer/argsresources.c
+--- a/vncviewer/argsresources.c	2026-12-23 18:45:28
++++ b/vncviewer/argsresources.c	2026-12-23 19:12:05
+@@ -31,7 +31,7 @@
+ 
+ char *fallback_resources[] = {
+ 
+-  "Vncviewer.title: TightVNC: %s",
++  "Vncviewer.title: %s",
+ 
+   "Vncviewer.translations:\
+     <Enter>: SelectionToVNC()\\n\
+diff --color=never -ruN a/vncviewer/bench.h b/vncviewer/bench.h
+--- a/vncviewer/bench.h	1969-12-31 19:00:00
++++ b/vncviewer/bench.h	2026-12-23 19:12:05
+@@ -0,0 +1,19 @@
++/* Test instrumentation: with VNCSTAT set, prints one line a second while updates arrive:
++   unix time, updates, rectangles, bytes read, user+system CPU microseconds */
++#include <sys/time.h>
++#include <sys/resource.h>
++static int bn, brects; extern unsigned long rfbBytes;
++static void BenchUpdate(void)
++{
++  static int on = -1; static double last, lastcpu;
++  struct timeval t; struct rusage r; double now, cpu;
++  if (on < 0) on = getenv("VNCSTAT") != NULL;
++  if (!on) return;
++  bn++;
++  gettimeofday(&t, NULL); now = t.tv_sec + t.tv_usec / 1e6;
++  if (now - last < 1.0) return;
++  getrusage(RUSAGE_SELF, &r);
++  cpu = r.ru_utime.tv_sec * 1e6 + r.ru_utime.tv_usec + r.ru_stime.tv_sec * 1e6 + r.ru_stime.tv_usec;
++  if (last > 0) { fprintf(stderr, "STAT %.2f dt %.3f upd %d rects %d bytes %lu cpu_us %.0f\n", now, now - last, bn, brects, rfbBytes, cpu - lastcpu); fflush(stderr); }
++  last = now; lastcpu = cpu; bn = brects = 0; rfbBytes = 0;
++}
+diff --color=never -ruN a/vncviewer/colour.c b/vncviewer/colour.c
+--- a/vncviewer/colour.c	2026-12-23 18:45:28
++++ b/vncviewer/colour.c	2026-12-23 19:12:05
+@@ -71,69 +71,229 @@
+  * colours provided by the X server.
+  */
+ 
+-void
+-SetVisualAndCmap()
++/* Everything is decoded into a 32-bit picture (blue, green, red from the top).
++   A display whose pixels look like that shows the picture as it is. On any
++   other display each changed part is converted, with dithering, when it's drawn. */
++Bool convertPixels = False;
++static CARD16 dither[3][4][4][256];	/* colour, y & 3, x & 3, value */
++static unsigned long cube[256];
++static unsigned long grey[256];
++static Bool useCube = False, useGrey = False;
++
++static void
++SetDither(int c, int levels, int step)
+ {
+-  if (appData.forceOwnCmap) {
+-    if (!si.format.trueColour) {
+-      if (GetPseudoColorVisualAndCmap(si.format.depth))
+-	return;
++  static int bayer[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
++  int x, y, v;
++  for (y = 0; y < 4; y++)
++    for (x = 0; x < 4; x++)
++      for (v = 0; v < 256; v++)
++	dither[c][y][x][v] =
++	  (v * (levels - 1) * 32 + (2 * bayer[y][x] + 1) * 255) / (255 * 32) * step;
++}
++
++/* n levels of each colour for dithering, and plain greys, so that text and
++   window frames aren't dotted. */
++static Bool
++AllocColours(Colormap cm, int n, int greys)
++{
++  int i, total = n * n * n + greys;
++  XColor c;
++  unsigned long cell[256];
++
++  for (i = 0; i < total; i++) {
++    if (i < n * n * n) {
++      c.red = i / (n * n) * 65535 / (n - 1);
++      c.green = i / n % n * 65535 / (n - 1);
++      c.blue = i % n * 65535 / (n - 1);
++    } else
++      c.red = c.green = c.blue = (i - n * n * n) * 65535 / (greys - 1);
++    c.flags = DoRed | DoGreen | DoBlue;
++    if (!XAllocColor(dpy, cm, &c)) {
++      if (i) XFreeColors(dpy, cm, cell, i, 0);
++      return False;
+     }
+-    if (GetPseudoColorVisualAndCmap(8))
+-      return;
+-    fprintf(stderr,"Couldn't find a matching PseudoColor visual.\n");
++    cell[i] = c.pixel;
+   }
++  for (i = 0; i < n * n * n; i++) cube[i] = cell[i];
++  for (i = 0; i < 256 && greys; i++)
++    grey[i] = cell[n * n * n + (i * (greys - 1) + 127) / 255];
++  useGrey = greys > 0;
++  return True;
++}
+ 
+-  if (appData.forceTrueColour) {
+-    if (GetTrueColorVisualAndCmap(appData.requestedDepth))
+-      return;
+-    fprintf(stderr,"Couldn't find a matching TrueColor visual.\n");
++static int
++AllocBest(Colormap cm, Bool fixed, int least)
++{
++  static int try[][2] = {{6,32},{5,32},{4,32},{4,16},{3,16},{2,8},{2,0}};
++  int i;
++  for (i = 0; i < 7 && try[i][0] >= least; i++)
++    if (AllocColours(cm, try[i][0], fixed ? 0 : try[i][1])) return try[i][0];
++  return 0;
++}
++
++/* Overlay visuals have few colours or a transparent one: leave them alone. */
++static Bool
++IsOverlay(VisualID id)
++{
++  static long *list = NULL;
++  static unsigned long n = 0;
++  static Bool asked = False;
++  unsigned long i, left;
++  Atom type, a;
++  int format;
++  if (!asked) {
++    asked = True;
++    a = XInternAtom(dpy, "SERVER_OVERLAY_VISUALS", True);
++    if (a == None ||
++	XGetWindowProperty(dpy, DefaultRootWindow(dpy), a, 0, 4000, False, AnyPropertyType, &type,
++			   &format, &n, &left, (unsigned char **)&list) != Success || format != 32)
++      n = 0;
+   }
++  for (i = 0; i + 3 < n; i += 4)	/* visual, transparency, value, layer */
++    if ((VisualID)list[i] == id && list[i + 3] != 0) return True;
++  return False;
++}
+ 
+-  /* just use default visual and colormap */
++#define V(p, k) (r[(k)][(p) & 255] + g[(k)][(p) >> 8 & 255] + b[(k)][(p) >> 16 & 255])
++#define PIXEL(p, k) (!useCube ? V(p, k) : \
++		     useGrey && !(((p) ^ (p) >> 8) & 0xffff) ? grey[(p) & 255] : cube[V(p, k)])
+ 
+-  vis = DefaultVisual(dpy,DefaultScreen(dpy));
+-  visdepth = DefaultDepth(dpy,DefaultScreen(dpy));
+-  visbpp = GetBPPForDepth(visdepth);
+-  cmap = DefaultColormap(dpy,DefaultScreen(dpy));
++/* Most of a page is flat, so four equal pixels in a row reuse the last answer. */
++#define CONVERT_LINE(TYPE) { \
++    TYPE *d = (TYPE *)line; \
++    TYPE flat[4]; \
++    CARD32 last = 0; \
++    Bool known = False; \
++    for (i = x; i < x + w && (i & 3); i++) d[i] = PIXEL(s[i], i & 3); \
++    for (; i + 4 <= x + w; i += 4) { \
++      CARD32 p = s[i]; \
++      if (p == s[i + 1] && p == s[i + 2] && p == s[i + 3]) { \
++	if (!known || p != last) { \
++	  flat[0] = PIXEL(p, 0); flat[1] = PIXEL(p, 1); flat[2] = PIXEL(p, 2); flat[3] = PIXEL(p, 3); \
++	  last = p; known = True; \
++	} \
++	d[i] = flat[0]; d[i + 1] = flat[1]; d[i + 2] = flat[2]; d[i + 3] = flat[3]; \
++      } else { \
++	d[i] = PIXEL(p, 0); p = s[i + 1]; \
++	d[i + 1] = PIXEL(p, 1); p = s[i + 2]; \
++	d[i + 2] = PIXEL(p, 2); p = s[i + 3]; \
++	d[i + 3] = PIXEL(p, 3); \
++      } \
++    } \
++    for (; i < x + w; i++) d[i] = PIXEL(s[i], i & 3); \
++  }
+ 
+-  if (!appData.useBGR233 && (vis->class == TrueColor)) {
++void
++ConvertRect(XImage *from, XImage *to, int x, int y, int w, int h)
++{
++  int i, j;
++  int rs = ffs(vis->red_mask) - 1, gs = ffs(vis->green_mask) - 1, bs = ffs(vis->blue_mask) - 1;
+ 
+-    myFormat.bitsPerPixel = visbpp;
+-    myFormat.depth = visdepth;
+-    myFormat.trueColour = 1;
+-    myFormat.bigEndian = (ImageByteOrder(dpy) == MSBFirst);
+-    myFormat.redShift = ffs(vis->red_mask) - 1;
+-    myFormat.greenShift = ffs(vis->green_mask) - 1;
+-    myFormat.blueShift = ffs(vis->blue_mask) - 1;
+-    myFormat.redMax = vis->red_mask >> myFormat.redShift;
+-    myFormat.greenMax = vis->green_mask >> myFormat.greenShift;
+-    myFormat.blueMax = vis->blue_mask >> myFormat.blueShift;
+-
+-    fprintf(stderr,
+-	    "Using default colormap which is TrueColor.  Pixel format:\n");
+-    PrintPixelFormat(&myFormat);
+-    return;
++  for (j = y; j < y + h; j++) {
++    CARD32 *s = (CARD32 *)(from->data + j * from->bytes_per_line);
++    char *line = to->data + j * to->bytes_per_line;
++    CARD16 (*r)[256] = dither[0][j & 3], (*g)[256] = dither[1][j & 3], (*b)[256] = dither[2][j & 3];
++    if (to->bits_per_pixel == 8) CONVERT_LINE(CARD8)
++    else if (to->bits_per_pixel == 16) CONVERT_LINE(CARD16)
++    else if (to->bits_per_pixel != 32) {	/* packed 24-bit pixels */
++      for (i = x; i < x + w; i++)
++	XPutPixel(to, i, j, (s[i] & 255) << rs | (s[i] >> 8 & 255) << gs | (s[i] >> 16 & 255) << bs);
++    } else {
++      CARD32 *d = (CARD32 *)line;
++      for (i = x; i < x + w; i++)
++	d[i] = (s[i] & 255) << rs | (s[i] >> 8 & 255) << gs | (s[i] >> 16 & 255) << bs;
++    }
+   }
++}
+ 
+-  appData.useBGR233 = True;
++/* How good a visual is for us: the most colours first. With 8 bits, a colormap beats TrueColor, as it has
++   room for plain greys. */
++static int
++Score(XVisualInfo *v)
++{
++  int s;
++  if (v->class == TrueColor) {
++    if (v->depth < 8 || v->depth > 24) return 0;
++    s = v->depth * 4;
++  } else if ((v->class == PseudoColor || v->class == StaticColor) && v->depth == 8)
++    s = 8 * 4 + (v->class == PseudoColor) * 2;
++  else
++    return 0;
++  if (v->visual == DefaultVisual(dpy, DefaultScreen(dpy))) s += 3;
++  return s;
++}
+ 
+-  myFormat.bitsPerPixel = 8;
+-  myFormat.depth = 8;
+-  myFormat.trueColour = 1;
+-  myFormat.bigEndian = 0;
+-  myFormat.redMax = 7;
+-  myFormat.greenMax = 7;
+-  myFormat.blueMax = 3;
+-  myFormat.redShift = 0;
+-  myFormat.greenShift = 3;
+-  myFormat.blueShift = 6;
++void
++SetVisualAndCmap()
++{
++  XVisualInfo tmpl, *v, *best = NULL;
++  int i, n;
++  Bool own;
+ 
+-  fprintf(stderr,
+-       "Using default colormap and translating from BGR233.  Pixel format:\n");
+-  PrintPixelFormat(&myFormat);
++  tmpl.screen = DefaultScreen(dpy);
++  v = XGetVisualInfo(dpy, VisualScreenMask, &tmpl, &n);
++  for (i = 0; i < n; i++) {
++    if (appData.requestedDepth && v[i].depth != appData.requestedDepth) continue;
++    if (IsOverlay(v[i].visualid)) continue;
++    if (Score(&v[i]) && (!best || Score(&v[i]) > Score(best))) best = &v[i];
++  }
++  if (!best) {
++    fprintf(stderr, "No usable display mode with 8 to 24 bits of colour.\n");
++    exit(1);
++  }
++  vis = best->visual;
++  visdepth = best->depth;
++  visbpp = GetBPPForDepth(visdepth);
++  own = vis != DefaultVisual(dpy, DefaultScreen(dpy));
++  cmap = own ? XCreateColormap(dpy, DefaultRootWindow(dpy), vis, AllocNone)
++    : DefaultColormap(dpy, DefaultScreen(dpy));
+ 
+-  SetupBGR233Map();
++  convertPixels = !(best->class == TrueColor && visbpp == 32 && vis->red_mask == 0xff &&
++		    vis->green_mask == 0xff00 && vis->blue_mask == 0xff0000);
++  if (best->class == TrueColor) {
++    SetDither(0, (vis->red_mask >> (ffs(vis->red_mask) - 1)) + 1, vis->red_mask & -vis->red_mask);
++    SetDither(1, (vis->green_mask >> (ffs(vis->green_mask) - 1)) + 1, vis->green_mask & -vis->green_mask);
++    SetDither(2, (vis->blue_mask >> (ffs(vis->blue_mask) - 1)) + 1, vis->blue_mask & -vis->blue_mask);
++    fprintf(stderr, "Display: TrueColor, depth %d%s%s\n", visdepth,
++	    own ? ", not the default" : "", convertPixels ? ", converted" : "");
++  } else {
++    n = AllocBest(cmap, best->class == StaticColor, 4);
++    if (!n && best->class == PseudoColor) {	/* the shared colours are used up */
++      cmap = XCreateColormap(dpy, DefaultRootWindow(dpy), vis, AllocNone);
++      own = True;
++      n = AllocBest(cmap, False, 2);
++    }
++    if (!n) {
++      fprintf(stderr, "Can't get enough colours on this display.\n");
++      exit(1);
++    }
++    useCube = True;
++    SetDither(0, n, n * n);
++    SetDither(1, n, n);
++    SetDither(2, n, 1);
++    fprintf(stderr, "Display: depth %d, %d dithered colours%s%s\n", visdepth, n * n * n,
++	    useGrey ? " and greys" : "",
++	    own ? " of our own" : "");
++  }
++  if (own)
++    XtVaSetValues(toplevel, XtNcolormap, cmap, XtNdepth, visdepth, XtNvisual, vis, NULL);
++  XFree(v);
++
++  i = 1;
++  myFormat.bigEndian = !*(char *)&i;
++  myFormat.trueColour = 1;
++  if (appData.useBGR233) {	/* 256 colours from the server: less data */
++    myFormat.bitsPerPixel = myFormat.depth = 8;
++    myFormat.redMax = myFormat.greenMax = 7; myFormat.blueMax = 3;
++    myFormat.redShift = 0; myFormat.greenShift = 3; myFormat.blueShift = 6;
++    for (i = 0; i < 256; i++)
++      BGR233ToPixel[i] = (i & 7) * 255 / 7 | (i >> 3 & 7) * 255 / 7 << 8 | (i >> 6) * 85 << 16;
++  } else {
++    myFormat.bitsPerPixel = 32; myFormat.depth = 24;
++    myFormat.redMax = myFormat.greenMax = myFormat.blueMax = 255;
++    myFormat.redShift = 0; myFormat.greenShift = 8; myFormat.blueShift = 16;
++  }
+ }
+ 
+ 
+diff --color=never -ruN a/vncviewer/corre.c b/vncviewer/corre.c
+--- a/vncviewer/corre.c	2026-12-23 18:45:28
++++ b/vncviewer/corre.c	2026-12-23 19:12:05
+@@ -43,6 +43,10 @@
+ 	return False;
+ 
+     hdr.nSubrects = Swap32IfLE(hdr.nSubrects);
++    if (hdr.nSubrects > BUFFER_SIZE / (4 + (BPP / 8))) {
++	fprintf(stderr, "CoRRE encoding: too many parts.\n");
++	return False;
++    }
+ 
+     if (!ReadFromRFBServer((char *)&pix, sizeof(pix)))
+ 	return False;
+diff --color=never -ruN a/vncviewer/cursor.c b/vncviewer/cursor.c
+--- a/vncviewer/cursor.c	2026-12-23 18:45:28
++++ b/vncviewer/cursor.c	2026-12-23 19:12:05
+@@ -124,14 +124,26 @@
+     XQueryBestCursor(dpy, dr, width, height, &wret, &hret);
+   }
+ 
+-  if (width * height == 0 || wret < width || hret < height) {
+-    /* Free resources */
+-    if (buf != NULL)
+-      free(buf);
++  if (width * height == 0) {
++    /* The server draws the pointer itself, or hides it: show none here */
++    static char none[] = { 0 };
++    source = XCreateBitmapFromData(dpy, dr, none, 1, 1);
++    memset(&fg, 0, sizeof(fg));
++    cursor = XCreatePixmapCursor(dpy, source, source, &fg, &fg, 0, 0);
++    XFreePixmap(dpy, source);
++    XDefineCursor(dpy, desktopWin, cursor);
+     FreeX11Cursor();
++    prevXCursor = cursor;
++    prevXCursorSet = True;
+     return True;
+   }
+ 
++  if (wret < width || hret < height) {
++    /* Too large for this display: keep the previous shape */
++    free(buf);
++    return True;
++  }
++
+   bg.red   = (unsigned short)colors.backRed   << 8 | colors.backRed;
+   bg.green = (unsigned short)colors.backGreen << 8 | colors.backGreen;
+   bg.blue  = (unsigned short)colors.backBlue  << 8 | colors.backBlue;
+@@ -181,6 +193,9 @@
+   bytesMaskData = bytesPerRow * height;
+   dr = DefaultRootWindow(dpy);
+ 
++  if (enc == rfbEncodingXCursor && appData.useX11Cursor)
++    return HandleXCursor(xhot, yhot, width, height);
++
+   FreeSoftCursor();
+ 
+   if (width * height == 0)
+@@ -201,11 +216,6 @@
+   /* Read and decode cursor pixel data, depending on the encoding type. */
+ 
+   if (enc == rfbEncodingXCursor) {
+-    if (appData.useX11Cursor) {
+-      HandleXCursor(xhot, yhot, width, height);
+-      return True;
+-    }
+-
+     /* Read and convert background and foreground colors. */
+     if (!ReadFromRFBServer((char *)&rgb, sz_rfbXCursorColors)) {
+       free(rcSource);
+diff --color=never -ruN a/vncviewer/desktop.c b/vncviewer/desktop.c
+--- a/vncviewer/desktop.c	2026-12-23 18:45:28
++++ b/vncviewer/desktop.c	2026-12-23 19:12:05
+@@ -36,7 +36,10 @@
+ 
+ static Bool modifierPressed[256];
+ 
+-static XImage *image = NULL;
++XImage *image = NULL;
++static XImage *shown = NULL;
++extern Bool convertPixels;
++extern void ConvertRect();
+ 
+ static Cursor CreateDotCursor();
+ static void CopyBGR233ToScreen(CARD8 *buf, int x, int y, int width,int height);
+@@ -82,27 +85,46 @@
+   for (i = 0; i < 256; i++)
+     modifierPressed[i] = False;
+ 
+-  image = NULL;
++  image = shown = NULL;
+ 
+ #ifdef MITSHM
+   if (appData.useShm) {
+-    image = CreateShmImage();
+-    if (!image)
++    shown = CreateShmImage();
++    if (!shown)
+       appData.useShm = False;
+   }
+ #endif
+ 
+-  if (!image) {
+-    image = XCreateImage(dpy, vis, visdepth, ZPixmap, 0, NULL,
++  if (!shown) {
++    shown = XCreateImage(dpy, vis, visdepth, ZPixmap, 0, NULL,
+ 			 si.framebufferWidth, si.framebufferHeight,
+ 			 BitmapPad(dpy), 0);
+ 
+-    image->data = malloc(image->bytes_per_line * image->height);
+-    if (!image->data) {
++    shown->data = malloc(shown->bytes_per_line * shown->height);
++    if (!shown->data) {
+       fprintf(stderr,"malloc failed\n");
+       exit(1);
+     }
++    {				/* we write whole pixels, in this machine's byte order */
++      int one = 1;
++      shown->byte_order = *(char *)&one ? LSBFirst : MSBFirst;
++    }
+   }
++  if (!convertPixels)
++    image = shown;
++  else {
++    static XImage picture;
++    picture.width = si.framebufferWidth;
++    picture.height = si.framebufferHeight;
++    picture.bytes_per_line = si.framebufferWidth * 4;
++    picture.bits_per_pixel = 32;
++    picture.data = calloc(picture.height, picture.bytes_per_line);
++    if (!picture.data) {
++      fprintf(stderr,"malloc failed\n");
++      exit(1);
++    }
++    image = &picture;
++  }
+ }
+ 
+ 
+@@ -364,7 +386,7 @@
+ 
+     XSync(dpy,False);
+ 
+-    usleep(appData.rawDelay * 1000);
++    SleepMs(appData.rawDelay);
+   }
+ 
+   if (!appData.useBGR233) {
+@@ -384,13 +406,7 @@
+     CopyBGR233ToScreen((CARD8 *)buf, x, y, width, height);
+   }
+ 
+-#ifdef MITSHM
+-  if (appData.useShm) {
+-    XShmPutImage(dpy, desktopWin, gc, image, x, y, x, y, width, height, False);
+-    return;
+-  }
+-#endif
+-  XPutImage(dpy, desktopWin, gc, image, x, y, x, y, width, height);
++  PutImageRect(x, y, width, height);
+ }
+ 
+ 
+@@ -411,52 +427,120 @@
+   CARD16 *scr16 = ((CARD16 *)image->data) + y * si.framebufferWidth + x;
+   CARD32 *scr32 = ((CARD32 *)image->data) + y * si.framebufferWidth + x;
+ 
+-  switch (visbpp) {
+-
+-    /* thanks to Chris Hooper for single bpp support */
+-
+-  case 1:
++  switch (32) {
++  case 32:
+     for (q = 0; q < height; q++) {
+-      xcur = xoff;
+-      scrt = scr1;
+       for (p = 0; p < width; p++) {
+-	*scrt = ((*scrt & ~(1 << xcur))
+-		 | (BGR233ToPixel[*(buf++)] << xcur));
+-
+-	if (xcur-- == 0) {
+-	  xcur = 7;
+-	  scrt++;
+-	}
++	*(scr32++) = BGR233ToPixel[*(buf++)];
+       }
+-      scr1 += fbwb;
++      scr32 += si.framebufferWidth - width;
+     }
+     break;
++  }
++}
+ 
+-  case 8:
+-    for (q = 0; q < height; q++) {
+-      for (p = 0; p < width; p++) {
+-	*(scr8++) = BGR233ToPixel[*(buf++)];
+-      }
+-      scr8 += si.framebufferWidth - width;
+-    }
+-    break;
+ 
+-  case 16:
+-    for (q = 0; q < height; q++) {
+-      for (p = 0; p < width; p++) {
+-	*(scr16++) = BGR233ToPixel[*(buf++)];
+-      }
+-      scr16 += si.framebufferWidth - width;
+-    }
+-    break;
++/* Tell the server where our pointer is, or the far corner if it's elsewhere. */
++void
++SendFirstPointer()
++{
++  Window w;
++  int rx, ry, x, y;
++  unsigned int mask;
+ 
+-  case 32:
+-    for (q = 0; q < height; q++) {
+-      for (p = 0; p < width; p++) {
+-	*(scr32++) = BGR233ToPixel[*(buf++)];
+-      }
+-      scr32 += si.framebufferWidth - width;
++  if (appData.viewOnly) return;
++  if (!XQueryPointer(dpy, desktopWin, &w, &w, &rx, &ry, &x, &y, &mask) || x < 0 || y < 0 ||
++      x >= si.framebufferWidth || y >= si.framebufferHeight) {
++    x = si.framebufferWidth - 1;
++    y = si.framebufferHeight - 1;
++  }
++  SendPointerEvent(x, y, 0);
++}
++
++/* Whole updates at once: decoders write to the window image and only note what
++   changed; EndUpdate() draws it when the update is complete, so half-finished
++   updates never show. Needs 32-bit pixels, and -x11cursor or -nocursorshape, as the
++   viewer's own cursor is drawn straight on the window. */
++#define MAX_DIRTY 4096
++static XRectangle dirty[MAX_DIRTY];
++static int nDirty = 0;
++static long dirtyArea = 0;
++
++static void
++PutNow(int x, int y, int width, int height)
++{
++  if (convertPixels) ConvertRect(image, shown, x, y, width, height);
++#ifdef MITSHM
++  if (appData.useShm) {
++    XShmPutImage(dpy, desktopWin, gc, shown, x, y, x, y, width, height, False);
++    return;
++  }
++#endif
++  XPutImage(dpy, desktopWin, gc, shown, x, y, x, y, width, height);
++}
++
++void
++EndUpdate()
++{
++  int i, x1 = 65535, y1 = 65535, x2 = 0, y2 = 0;
++
++  if (nDirty == 0) return;
++  for (i = 0; i < nDirty; i++) {
++    XRectangle *r = &dirty[i];
++    if (r->x < x1) x1 = r->x;
++    if (r->y < y1) y1 = r->y;
++    if (r->x + r->width > x2) x2 = r->x + r->width;
++    if (r->y + r->height > y2) y2 = r->y + r->height;
++  }
++  if ((long)(x2 - x1) * (y2 - y1) <= dirtyArea * 2) {
++    PutNow(x1, y1, x2 - x1, y2 - y1);
++  } else {
++    for (i = 0; i < nDirty; i++)
++      PutNow(dirty[i].x, dirty[i].y, dirty[i].width, dirty[i].height);
++  }
++  nDirty = 0;
++  dirtyArea = 0;
++}
++
++/* Note a part of the window image that has been filled in. */
++void
++PutImageRect(int x, int y, int width, int height)
++{
++  XRectangle *r;
++
++  if (width <= 0 || height <= 0) return;
++  dirtyArea += (long)width * height;
++  if (nDirty > 0) {		/* next strip of the same block */
++    r = &dirty[nDirty - 1];
++    if (r->x == x && r->width == width && r->y + r->height == y) {
++      r->height += height;
++      return;
+     }
+-    break;
+   }
++  if (nDirty == MAX_DIRTY) EndUpdate();
++  r = &dirty[nDirty++];
++  r->x = x; r->y = y; r->width = width; r->height = height;
++}
++
++void
++FillImageRect(CARD32 pixel, int x, int y, int width, int height)
++{
++  int i, j;
++  for (j = 0; j < height; j++) {
++    CARD32 *p = (CARD32 *)(image->data + (y + j) * image->bytes_per_line) + x;
++    for (i = 0; i < width; i++) p[i] = pixel;
++  }
++  PutImageRect(x, y, width, height);
++}
++
++void
++CopyImageRect(int sx, int sy, int x, int y, int width, int height)
++{
++  int j, k, bpl = image->bytes_per_line;
++  for (j = 0; j < height; j++) {
++    k = sy < y ? height - 1 - j : j;
++    memmove(image->data + (y + k) * bpl + x * 4,
++	    image->data + (sy + k) * bpl + sx * 4, width * 4);
++  }
++  PutImageRect(x, y, width, height);
+ }
+diff --color=never -ruN a/vncviewer/misc.c b/vncviewer/misc.c
+--- a/vncviewer/misc.c	2026-12-23 18:45:28
++++ b/vncviewer/misc.c	2026-12-23 19:12:05
+@@ -21,6 +21,7 @@
+  * misc.c - miscellaneous functions.
+  */
+ 
++#include <sys/time.h>
+ #include <vncviewer.h>
+ #include <signal.h>
+ #include <fcntl.h>
+@@ -40,6 +41,17 @@
+ static XtErrorHandler defaultXtErrorHandler;
+ 
+ 
++/* IRIX 5.3 has no usleep(). */
++void
++SleepMs(int ms)
++{
++  struct timeval tv;
++  tv.tv_sec = ms / 1000;
++  tv.tv_usec = ms % 1000 * 1000;
++  select(0, NULL, NULL, NULL, &tv);
++}
++
++
+ /*
+  * ToplevelInitBeforeRealization sets the title, geometry and other resources
+  * on the toplevel window.
+@@ -203,7 +215,7 @@
+     msec = atoi(params[0]);
+   }
+ 
+-  usleep(msec * 1000);
++  SleepMs(msec);
+ }
+ 
+ 
+diff --color=never -ruN a/vncviewer/rfbproto.c b/vncviewer/rfbproto.c
+--- a/vncviewer/rfbproto.c	2026-12-23 18:45:28
++++ b/vncviewer/rfbproto.c	2026-12-23 19:12:05
+@@ -30,7 +30,10 @@
+ #include <vncauth.h>
+ #include <zlib.h>
+ #include <jpeglib.h>
++#include "bench.h"
+ 
++#define rfbEncodingDesktopName 0xFFFFFECD
++
+ static void InitCapabilities(void);
+ static Bool SetupTunneling(void);
+ static int ReadSecurityType(void);
+@@ -93,6 +96,31 @@
+    Tight encoding assumes BUFFER_SIZE is at least 16384 bytes. */
+ 
+ #define BUFFER_SIZE (640*480)
++
++/* What a server may ask us to make room for. */
++#define MAX_SCREEN 8192		/* so that width * height * 4 can't overflow */
++#define MAX_CURSOR 512
++#define MAX_NAME 65536
++#define MAX_CUT_TEXT (1024*1024)
++#define TIGHT_MAX_GRADIENT_WIDTH 2048
++
++/* Every encoding asked for so far. A server may still send an earlier one for a
++   moment after a change, so none are taken out. */
++static CARD32 asked[4 * MAX_ENCODINGS];
++static int nAsked = 0;
++
++static Bool
++WasAsked(CARD32 encoding)
++{
++  int i;
++
++  if (encoding == rfbEncodingRaw)
++    return True;
++  for (i = 0; i < nAsked; i++)
++    if (asked[i] == encoding)
++      return True;
++  return False;
++}
+ static char buffer[BUFFER_SIZE];
+ 
+ 
+@@ -303,7 +331,17 @@
+   si.format.blueMax = Swap16IfLE(si.format.blueMax);
+   si.nameLength = Swap32IfLE(si.nameLength);
+ 
+-  /* FIXME: Check arguments to malloc() calls. */
++  if (si.framebufferWidth < 1 || si.framebufferWidth > MAX_SCREEN ||
++      si.framebufferHeight < 1 || si.framebufferHeight > MAX_SCREEN) {
++    fprintf(stderr, "The server's screen size isn't supported: %dx%d\n",
++	    si.framebufferWidth, si.framebufferHeight);
++    return False;
++  }
++  if (si.nameLength > MAX_NAME) {
++    fprintf(stderr, "The server's desktop name is too long.\n");
++    return False;
++  }
++
+   desktopName = malloc(si.nameLength + 1);
+   if (!desktopName) {
+     fprintf(stderr, "Error allocating memory for desktop name, %lu bytes\n",
+@@ -683,7 +721,7 @@
+   char buf[sz_rfbSetEncodingsMsg + MAX_ENCODINGS * 4];
+   rfbSetEncodingsMsg *se = (rfbSetEncodingsMsg *)buf;
+   CARD32 *encs = (CARD32 *)(&buf[sz_rfbSetEncodingsMsg]);
+-  int len = 0;
++  int i, len = 0;
+   Bool requestCompressLevel = False;
+   Bool requestQualityLevel = False;
+   Bool requestLastRectEncoding = False;
+@@ -755,7 +793,7 @@
+     if (appData.useRemoteCursor) {
+       if (se->nEncodings < MAX_ENCODINGS)
+ 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingXCursor);
+-      if (se->nEncodings < MAX_ENCODINGS)
++      if (se->nEncodings < MAX_ENCODINGS && !appData.useX11Cursor)
+ 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingRichCursor);
+       if (se->nEncodings < MAX_ENCODINGS)
+ 	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingPointerPos);
+@@ -802,13 +840,23 @@
+ 
+     if (appData.useRemoteCursor) {
+       encs[se->nEncodings++] = Swap32IfLE(rfbEncodingXCursor);
+-      encs[se->nEncodings++] = Swap32IfLE(rfbEncodingRichCursor);
++      if (!appData.useX11Cursor)
++	encs[se->nEncodings++] = Swap32IfLE(rfbEncodingRichCursor);
+       encs[se->nEncodings++] = Swap32IfLE(rfbEncodingPointerPos);
+     }
+ 
+     encs[se->nEncodings++] = Swap32IfLE(rfbEncodingLastRect);
+   }
+ 
++  if (se->nEncodings < MAX_ENCODINGS)
++    encs[se->nEncodings++] = Swap32IfLE(rfbEncodingDesktopName);
++
++  for (i = 0; i < se->nEncodings; i++) {
++    CARD32 encoding = Swap32IfLE(encs[i]);
++    if (!WasAsked(encoding) && nAsked < sizeof(asked) / sizeof(asked[0]))
++      asked[nAsked++] = encoding;
++  }
++
+   len = sz_rfbSetEncodingsMsg + se->nEncodings * 4;
+ 
+   se->nEncodings = Swap16IfLE(se->nEncodings);
+@@ -914,6 +962,43 @@
+ 
+ 
+ /*
++ * The server renamed its desktop: show the new name as the window's title.
++ * It arrives as UTF-8, and 4Dwm draws titles as Latin-1.
++ */
++
++static Bool
++HandleDesktopName(void)
++{
++  CARD32 length, i, n = 0;
++  unsigned char c, prev = 0;
++  char name[256];
++
++  if (!ReadFromRFBServer((char *)&length, 4))
++    return False;
++  length = Swap32IfLE(length);
++  if (length > MAX_NAME) {
++    fprintf(stderr, "The server's desktop name is too long.\n");
++    return False;
++  }
++
++  for (i = 0; i < length; i++) {
++    if (!ReadFromRFBServer((char *)&c, 1))
++      return False;
++    if (n < sizeof(name) - 1) {
++      if (c >= 0x20 && c < 0x7F)
++	name[n++] = c;
++      else if ((prev == 0xC2 || prev == 0xC3) && (c & 0xC0) == 0x80)
++	name[n++] = (prev & 3) << 6 | (c & 0x3F);
++    }
++    prev = c;
++  }
++  name[n] = '\0';
++  if (n > 0)
++    XtVaSetValues(toplevel, XtNtitle, name, XtNiconName, name, NULL);
++  return True;
++}
++
++/*
+  * HandleRFBServerMessage.
+  */
+ 
+@@ -973,6 +1058,12 @@
+ 	return False;
+ 
+       rect.encoding = Swap32IfLE(rect.encoding);
++      brects++;
++      if (!WasAsked(rect.encoding)) {
++	fprintf(stderr, "The server used an encoding we didn't ask for: %d\n",
++		(int)rect.encoding);
++	return False;
++      }
+       if (rect.encoding == rfbEncodingLastRect)
+ 	break;
+ 
+@@ -983,6 +1074,10 @@
+ 
+       if (rect.encoding == rfbEncodingXCursor ||
+ 	  rect.encoding == rfbEncodingRichCursor) {
++	if (rect.r.w > MAX_CURSOR || rect.r.h > MAX_CURSOR) {
++	  fprintf(stderr, "Pointer too large: %dx%d\n", rect.r.w, rect.r.h);
++	  return False;
++	}
+ 	if (!HandleCursorShape(rect.r.x, rect.r.y, rect.r.w, rect.r.h,
+ 			      rect.encoding)) {
+ 	  return False;
+@@ -990,6 +1085,12 @@
+ 	continue;
+       }
+ 
++      if (rect.encoding == rfbEncodingDesktopName) {
++	if (!HandleDesktopName())
++	  return False;
++	continue;
++      }
++
+       if (rect.encoding == rfbEncodingPointerPos) {
+ 	if (!HandleCursorPos(rect.r.x, rect.r.y)) {
+ 	  return False;
+@@ -1046,6 +1147,12 @@
+ 
+ 	cr.srcX = Swap16IfLE(cr.srcX);
+ 	cr.srcY = Swap16IfLE(cr.srcY);
++	if (cr.srcX + rect.r.w > si.framebufferWidth ||
++	    cr.srcY + rect.r.h > si.framebufferHeight) {
++	  fprintf(stderr, "Copy from outside the screen: %dx%d at (%d, %d)\n",
++		  rect.r.w, rect.r.h, cr.srcX, cr.srcY);
++	  return False;
++	}
+ 
+ 	/* If RichCursor encoding is used, we should extend our
+ 	   "cursor lock area" (previously set to destination
+@@ -1058,15 +1165,14 @@
+ 	  XFillRectangle(dpy, desktopWin, dstGC, rect.r.x, rect.r.y,
+ 			 rect.r.w, rect.r.h);
+ 	  XSync(dpy,False);
+-	  usleep(appData.copyRectDelay * 1000);
++	  SleepMs(appData.copyRectDelay);
+ 	  XFillRectangle(dpy, desktopWin, dstGC, rect.r.x, rect.r.y,
+ 			 rect.r.w, rect.r.h);
+ 	  XFillRectangle(dpy, desktopWin, srcGC, cr.srcX, cr.srcY,
+ 			 rect.r.w, rect.r.h);
+ 	}
+ 
+-	XCopyArea(dpy, desktopWin, desktopWin, gc, cr.srcX, cr.srcY,
+-		  rect.r.w, rect.r.h, rect.r.x, rect.r.y);
++	CopyImageRect(cr.srcX, cr.srcY, rect.r.x, rect.r.y, rect.r.w, rect.r.h);
+ 
+ 	break;
+       }
+@@ -1176,6 +1282,7 @@
+       SoftCursorUnlockScreen();
+     }
+ 
++    EndUpdate();
+ #ifdef MITSHM
+     /* if using shared memory PutImage, make sure that the X server has
+        updated its framebuffer before we reuse the shared memory.  This is
+@@ -1186,6 +1293,7 @@
+       XSync(dpy, False);
+ #endif
+ 
++    BenchUpdate();
+     if (!SendIncrementalFramebufferUpdateRequest())
+       return False;
+ 
+@@ -1196,7 +1304,7 @@
+   {
+     Window toplevelWin;
+ 
+-    XBell(dpy, 0);
++    /* bell ignored in this test build */
+ 
+     if (appData.raiseOnBeep) {
+       toplevelWin = XtWindow(toplevel);
+@@ -1214,10 +1322,25 @@
+ 
+     msg.sct.length = Swap32IfLE(msg.sct.length);
+ 
++    if (msg.sct.length > MAX_CUT_TEXT) {	/* read past it */
++      CARD32 left = msg.sct.length, n;
++      fprintf(stderr, "Ignored text from the browser's clipboard: too long.\n");
++      for (; left > 0; left -= n) {
++	n = left < BUFFER_SIZE ? left : BUFFER_SIZE;
++	if (!ReadFromRFBServer(buffer, n))
++	  return False;
++      }
++      break;
++    }
++
+     if (serverCutText)
+       free(serverCutText);
+ 
+     serverCutText = malloc(msg.sct.length+1);
++    if (!serverCutText) {
++      fprintf(stderr, "Memory allocation error.\n");
++      return False;
++    }
+ 
+     if (!ReadFromRFBServer(serverCutText, msg.sct.length))
+       return False;
+@@ -1288,7 +1411,7 @@
+ 
+   if (ReadFromRFBServer((char *)&reasonLen, sizeof(reasonLen))) {
+     reasonLen = Swap32IfLE(reasonLen);
+-    if ((reason = malloc(reasonLen)) != NULL &&
++    if (reasonLen <= MAX_NAME && (reason = malloc(reasonLen)) != NULL &&
+         ReadFromRFBServer(reason, reasonLen)) {
+       fprintf(stderr,"%.*s\n", (int)reasonLen, reason);
+       free(reason);
+diff --color=never -ruN a/vncviewer/sockets.c b/vncviewer/sockets.c
+--- a/vncviewer/sockets.c	2026-12-23 18:45:28
++++ b/vncviewer/sockets.c	2026-12-23 19:12:05
+@@ -40,6 +40,7 @@
+ static char buf[BUF_SIZE];
+ static char *bufoutptr = buf;
+ static int buffered = 0;
++unsigned long rfbBytes = 0;
+ 
+ /*
+  * ReadFromRFBServer is called whenever we want to read some data from the RFB
+@@ -113,7 +114,7 @@
+ 	  return False;
+ 	}
+       }
+-      buffered += i;
++      buffered += i; rfbBytes += i;
+     }
+ 
+     memcpy(out, bufoutptr, n);
+@@ -142,7 +143,7 @@
+ 	  return False;
+ 	}
+       }
+-      out += i;
++      out += i; rfbBytes += i;
+       n -= i;
+     }
+ 
+diff --color=never -ruN a/vncviewer/tight.c b/vncviewer/tight.c
+--- a/vncviewer/tight.c	2026-12-23 18:45:28
++++ b/vncviewer/tight.c	2026-12-23 19:12:05
+@@ -129,14 +129,12 @@
+ #endif
+ 
+ #if (BPP == 8)
+-    gcv.foreground = (appData.useBGR233) ?
+-      BGR233ToPixel[fill_colour] : fill_colour;
++    gcv.foreground = BGR233ToPixel[fill_colour];
+ #else
+     gcv.foreground = fill_colour;
+ #endif
+ 
+-    XChangeGC(dpy, gc, GCForeground, &gcv);
+-    XFillRectangle(dpy, desktopWin, gc, rx, ry, rw, rh);
++    FillImageRect(gcv.foreground, rx, ry, rw, rh);
+     return True;
+   }
+ 
+@@ -273,6 +271,10 @@
+       }
+ 
+       numRows = (bufferSize - zs->avail_out) / rowSize;
++      if (numRows > rh - rowsProcessed) {
++	fprintf(stderr, "Tight encoding: more lines than the rectangle has.\n");
++	return False;
++      }
+ 
+       filterFn(numRows, (CARDBPP *)buffer2);
+ 
+@@ -354,6 +356,10 @@
+ {
+   int bits;
+ 
++  if (rw > TIGHT_MAX_GRADIENT_WIDTH) {
++    fprintf(stderr, "Tight encoding: gradient rectangle is too wide.\n");
++    return 0;
++  }
+   bits = InitFilterCopyBPP(rw, rh);
+   if (cutZeros)
+     memset(tightPrevRow, 0, rw * 3);
+@@ -479,10 +485,11 @@
+       myFormat.greenMax == 0xFF && myFormat.blueMax == 0xFF) {
+     if (!ReadFromRFBServer((char*)&tightPalette, rectColors * 3))
+       return 0;
+-    for (i = rectColors - 1; i >= 0; i--) {
+-      palette[i] = RGB24_TO_PIXEL32(tightPalette[i*3],
+-				    tightPalette[i*3+1],
+-				    tightPalette[i*3+2]);
++    {
++      CARD8 rgb[256*3];
++      memcpy(rgb, tightPalette, rectColors * 3);
++      for (i = 0; i < rectColors; i++)
++	palette[i] = RGB24_TO_PIXEL32(rgb[i*3], rgb[i*3+1], rgb[i*3+2]);
+     }
+     return (rectColors == 2) ? 1 : 8;
+   }
+@@ -542,8 +549,6 @@
+   struct jpeg_error_mgr jerr;
+   int compressedLen;
+   CARD8 *compressedData;
+-  CARDBPP *pixelPtr;
+-  JSAMPROW rowPointer[1];
+   int dx, dy;
+ 
+   compressedLen = (int)ReadCompactLen();
+@@ -552,6 +557,12 @@
+     return False;
+   }
+ 
++  if (BPP != 32 || appData.useBGR233 || myFormat.redShift != 0 ||
++      myFormat.greenShift != 8 || myFormat.blueShift != 16) {
++    fprintf(stderr, "This build only draws JPEG on 24-bit BGR displays.\n");
++    return False;
++  }
++
+   compressedData = malloc(compressedLen);
+   if (compressedData == NULL) {
+     fprintf(stderr, "Memory allocation error.\n");
+@@ -570,30 +581,33 @@
+ 
+   jpeg_read_header(&cinfo, TRUE);
+   cinfo.out_color_space = JCS_RGB;
++  cinfo.dct_method = JDCT_IFAST;
++  cinfo.do_fancy_upsampling = FALSE;
+ 
+   jpeg_start_decompress(&cinfo);
+   if (cinfo.output_width != w || cinfo.output_height != h ||
+-      cinfo.output_components != 3) {
++      cinfo.output_components != 4) {
+     fprintf(stderr, "Tight Encoding: Wrong JPEG data received.\n");
+     jpeg_destroy_decompress(&cinfo);
+     free(compressedData);
+     return False;
+   }
+ 
+-  rowPointer[0] = (JSAMPROW)buffer;
+-  dy = 0;
+-  while (cinfo.output_scanline < cinfo.output_height) {
+-    jpeg_read_scanlines(&cinfo, rowPointer, 1);
+-    if (jpegError) {
+-      break;
++  /* libjpeg is built to write this display's pixels (pad, blue, green, red),
++     so it can decode straight into the window image. */
++  {
++    JSAMPROW rows[8];
++    int left;
++    dy = 0;
++    while (cinfo.output_scanline < cinfo.output_height) {
++      left = cinfo.output_height - cinfo.output_scanline;
++      for (dx = 0; dx < cinfo.rec_outbuf_height && dx < left && dx < 8; dx++)
++	rows[dx] = (JSAMPROW)(image->data + (y + dy + dx) * image->bytes_per_line + x * 4);
++      dy += jpeg_read_scanlines(&cinfo, rows, dx);
++      if (jpegError)
++	break;
+     }
+-    pixelPtr = (CARDBPP *)&buffer[BUFFER_SIZE / 2];
+-    for (dx = 0; dx < w; dx++) {
+-      *pixelPtr++ =
+-	RGB24_TO_PIXEL(BPP, buffer[dx*3], buffer[dx*3+1], buffer[dx*3+2]);
+-    }
+-    CopyDataToScreen(&buffer[BUFFER_SIZE / 2], x, y + dy, w, 1);
+-    dy++;
++    PutImageRect(x, y, w, dy);
+   }
+ 
+   if (!jpegError)
+diff --color=never -ruN a/vncviewer/vncviewer.c b/vncviewer/vncviewer.c
+--- a/vncviewer/vncviewer.c	2026-12-23 18:45:28
++++ b/vncviewer/vncviewer.c	2026-12-23 19:12:05
+@@ -119,6 +119,9 @@
+ 
+   SetFormatAndEncodings();
+ 
++  /* The server paints its own pointer until it knows where ours is. */
++  SendFirstPointer();
++
+   /* Now enter the main loop, processing VNC messages.  X events will
+      automatically be processed whenever the VNC connection is idle. */
+ 
+diff --color=never -ruN a/vncviewer/vncviewer.h b/vncviewer/vncviewer.h
+--- a/vncviewer/vncviewer.h	2026-12-23 18:45:28
++++ b/vncviewer/vncviewer.h	2026-12-23 19:12:05
+@@ -158,6 +158,11 @@
+ extern void DesktopInitAfterRealization();
+ extern void SendRFBEvent(Widget w, XEvent *event, String *params,
+ 			 Cardinal *num_params);
++extern void PutImageRect(int x, int y, int width, int height);
++extern void EndUpdate(void);
++extern void FillImageRect(CARD32 pixel, int x, int y, int width, int height);
++extern void CopyImageRect(int sx, int sy, int x, int y, int width, int height);
++extern XImage *image;
+ extern void CopyDataToScreen(char *buf, int x, int y, int width, int height);
+ extern void SynchroniseScreen();
+ 
+@@ -186,6 +191,8 @@
+ 
+ /* misc.c */
+ 
++extern void SendFirstPointer();
++extern void SleepMs(int ms);
+ extern void ToplevelInitBeforeRealization();
+ extern void ToplevelInitAfterRealization();
+ extern Time TimeFromEvent(XEvent *ev);
+diff --color=never -ruN a/vncviewer/zlib.c b/vncviewer/zlib.c
+--- a/vncviewer/zlib.c	2026-12-23 18:45:28
++++ b/vncviewer/zlib.c	2026-12-23 19:12:05
+@@ -54,6 +54,11 @@
+ 
+     raw_buffer_size = (( rw * rh ) * ( BPP / 8 ));
+     raw_buffer = (char*) malloc( raw_buffer_size );
++    if ( raw_buffer == NULL ) {
++      raw_buffer_size = 0;
++      fprintf(stderr, "Memory allocation error.\n");
++      return False;
++    }
+ 
+   }
+ 

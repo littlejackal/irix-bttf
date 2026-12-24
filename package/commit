@@ -1,0 +1,8 @@
+#!/bin/sh
+# Print the commit that this copy of the repo is at, with "+changes" if files differ from it.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+cd "$(dirname "$0")/.." || exit 1
+if [ -f package/commit-id ]; then cat package/commit-id; exit; fi     # in the source archive
+if [ -n "${COMMIT:-}" ]; then echo "$COMMIT"; exit; fi
+echo "$(git rev-parse HEAD)$([ -z "$(git status --porcelain)" ] || echo +changes)"

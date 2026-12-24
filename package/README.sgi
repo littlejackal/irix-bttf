@@ -1,0 +1,237 @@
+CHROMIUM ON AN SGI: TEST PACKAGE @VERSION@
+=====================================
+
+This shows a current Chromium in a window on your SGI. The browser itself
+runs in a Docker container on a Linux PC or a Mac. A small program on the
+SGI shows its window and sends back your mouse and keyboard, and gives the
+browser your own desktop's colours.
+
+This is an early test version. Please expect problems, and report them.
+
+
+READ THIS FIRST: IT IS NOT ENCRYPTED
+------------------------------------
+
+The picture and everything you type cross your network unencrypted. Anyone
+on that network can read along.
+
+  - Use it only on a home network that you trust. Never over the internet.
+  - Do not type passwords into it, and do not use it for banking, mail or
+    anything else that is sensitive.
+
+
+WHAT YOU NEED
+-------------
+
+The SGI: see "Which machines" below. You need about 2 MB of disk space.
+There is nothing to install and you do not need root. The programs run from
+the folder that you unpack.
+
+Another machine that runs the browser itself: a Linux PC or a Mac with
+Docker. The README in @DOCKER@.tar.gz has the details.
+
+The network between them: 100 Mb/s or faster.
+
+
+WHICH MACHINES
+--------------
+
+Tested: one SGI, a 700 MHz R16000 with IRIX 6.5.30 and a 24-bit display.
+The viewer's drawing was also checked there at 8 and 15 bits.
+
+Expected to work, but never tried:
+  - any SGI with an R4000 or newer processor and any release of IRIX 6.5,
+    such as an Indy, Indigo2, O2, Octane or Fuel. The programs use only
+    system libraries that every 6.5 has, and nothing we know of that came
+    with a later 6.5 release.
+  - any display from 8 to 24 bits deep.
+Older machines will be slower, and we do not know by how much.
+
+Uncertain:
+  - IRIX 5.3, with an R4000 or newer. The o32-mips2 build is meant for it.
+    That build has only ever run on IRIX 6.5 and may not start at all.
+  - A Mac, or a Linux machine with an ARM processor, for the container.
+
+Will not work: an R2000 or R3000 processor, or anything older than
+IRIX 5.3.
+
+Your report helps most if your machine is not the tested one.
+
+
+STEP 1: SET UP THE PC OR MAC
+----------------------------
+
+Do this first. On that machine, not on the SGI, unpack
+    @DOCKER@.tar.gz
+and follow its README. You end up with an address and a key for step 2.
+
+
+STEP 2: ON THE SGI
+------------------
+
+Log in to the desktop as yourself, not as root, and open a shell.
+
+ 1. Copy @SGI@.tar.gz to the SGI. With ftp, type
+    "binary" first. Then unpack it where you want to keep it:
+
+        gunzip @SGI@.tar.gz
+        tar xof @SGI@.tar
+
+    The "o" makes the files yours. Without it, IRIX may give them to root.
+
+ 2. Go to the folder for your IRIX: n32-mips3 for IRIX 6.5, or o32-mips2 for
+    anything older.
+
+        cd @SGI@/n32-mips3
+
+ 3. Enter the address and the key from step 1:
+
+        ./chromium-settings
+
+    Type each one in its field and press Enter. The key does not show. Then
+    close the window. This is saved in the file .irix-bttf in your
+    home folder, which only you can read.
+
+ 4. Open the browser:
+
+        ./chromium
+
+    The first time, it warns that the network is not encrypted. Choose
+    Continue if you accept that. The window can take half a minute to open.
+
+
+USING IT
+--------
+
+You only ever need to start "chromium". There are three programs for now:
+
+    chromium             start this one. It opens the browser.
+    chromium-settings    the settings window
+    vncviewer-tuned      draws the browser's window. chromium starts it.
+
+They need each other and the small file "browser", so keep each folder
+together. A later release will merge them into a single program.
+
+  - Closing the window leaves the browser running. Open it again and your
+    pages are still there. To really stop it, choose Exit in Chromium's own
+    menu.
+  - chromium-settings also sets the window size, the colours, and JPEG for
+    moving pictures.
+  - A new colour scheme applies the next time you open the browser. The
+    menu font and the page scrollbars follow after you quit Chromium from
+    its own menu.
+  - After the PC or Mac restarts, type there: docker start irix-bttf
+  - If you want chromium to have its own icon on your desktop, run
+    ../icon/install-icon in a shell. Then open the programs' folder on the
+    desktop and double-click "chromium". It changes only your own desktop,
+    and ../icon/install-icon -remove undoes it.
+
+
+WHAT TO TRY
+-----------
+
+ 1. Does it open? Are the colours right, or false, or dotted?
+ 2. Do the toolbar and menus match your desktop's colours?
+ 3. Read and scroll a long page, such as a Wikipedia article. Is it smooth
+    enough to use? Is any part of the picture left broken?
+ 4. Type in a search box. Do all keys work, also Shift, Backspace, the
+    arrow keys and your keyboard's special characters?
+ 5. Try the mouse: links, menus, dragging, and the wheel if you have one.
+    Is there one pointer, in the right place?
+ 6. Play a video. How smooth is it? Does the picture become sharp when you
+    pause it? (There is no sound.)
+ 7. Change the colour scheme and the window size, and open it again.
+ 8. Double-click the icon, if you added it. Does it look right?
+ 9. Use it for a while. Does it stop, hang or slow down?
+
+
+WHAT TO REPORT
+--------------
+
+Open an issue at
+    https://github.com/littlejackal/irix-bttf/issues
+or send your report to the person who gave you this package. Good news helps
+too. Please include:
+
+  - Test package @VERSION@
+  - What you did, what you expected and what happened. For a problem, the
+    exact message helps, and so does a photo or screenshot.
+  - Your SGI. This writes a description to the file my-sgi.txt:
+
+        ../machine-info > $HOME/my-sgi.txt
+
+    It leaves out names, addresses and serial numbers, but look through it
+    before you send it.
+  - The machine that runs the container: its processor, memory and system,
+    and the speed of your network.
+  - If the browser did not open: the last lines of
+    "docker logs irix-bttf". Look through them first, as they can
+    hold addresses of pages.
+
+Never send the key.
+
+
+KNOWN LIMITS
+------------
+
+  - Nothing is encrypted. See the top of this file.
+  - There is no sound.
+  - Video plays in full only on fast SGIs.
+  - Chromium runs without graphics acceleration, so WebGL and games are
+    slow.
+  - The window's size is chosen when it opens. To change it, use
+    chromium-settings and open the browser again.
+  - Files you download stay in the container.
+  - Tabs, the address box and some buttons stay rounded, not Motif-like.
+  - Some displays can only show few colours. The picture is then dotted.
+  - An X display that packs 24-bit colour into 3 bytes gets an error message
+    instead of a picture.
+  - A picture that got damaged on the network can make the viewer hang and
+    keep the processor busy. Nothing is lost. End it with
+        /sbin/killall vncviewer-tuned
+    and open the browser again.
+  - Only one window at a time. A second one takes over from the first.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+
+"The browser's machine did not answer"
+    Is the container running? Check with "docker ps" on the PC or Mac. Is
+    the address right? Does a firewall on that machine block ports 5901
+    and 5902?
+
+"The container refused: The key or the message was not accepted."
+    The key is wrong. Enter it again in chromium-settings.
+
+gunzip or tar reports an error
+    Copy the package again. With ftp, type "binary" first.
+
+
+REMOVING IT
+-----------
+
+If you added the icon, first run ../icon/install-icon -remove. Then delete
+the folder and the .tar file, and the saved settings and key:
+
+    rm $HOME/.irix-bttf
+
+On the PC or Mac, see the README there.
+
+
+WHAT IS IN HERE
+---------------
+
+    n32-mips3/      the programs for IRIX 6.5
+    o32-mips2/      the programs for older systems, untested there
+    icon/           the desktop icon, if you want it
+    machine-info    describes your SGI for a report
+    licences/       the licences. Start with licences/README
+
+Copyright (C) 2026 littlejackal, and others for the VNC viewer. This is
+free software under the GNU General Public License, version 2 or later, and
+comes without any warranty. You may pass it on under the same licence, along
+with its source code: @SOURCE@.tar.gz. You do
+not need the source to use the browser.
+
+Version @VERSION@, built from commit @COMMIT@

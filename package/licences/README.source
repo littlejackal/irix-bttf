@@ -1,0 +1,15 @@
+LICENCES
+========
+
+dl/tightvnc.tar.bz2, and our changes to it in viewer/*.patch
+    GNU General Public License, version 2 or later: GPL-2.txt
+
+dl/jpeg.tar.gz
+    libjpeg 6b, by the Independent JPEG Group. libjpeg.txt
+
+dl/zlib.tar.gz
+    zlib 1.2.13. zlib.txt
+
+Everything else
+    Copyright (C) 2026 littlejackal. GNU General Public License, version 2
+    or later: GPL-2.txt

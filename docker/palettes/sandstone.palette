@@ -1,0 +1,7 @@
+! Warm tan and brick red, upright font.
+BasicBackground:            #d9bf94
+TextForeground:             #3a1f10
+TextFieldBackground:        #f3e6c8
+TextSelectedBackground:     #9c3b25
+TextSelectedForeground:     #ffffff
+ObliqueLabelFont:           Nimbus Sans Bold 10

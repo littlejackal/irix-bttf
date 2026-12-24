@@ -1,0 +1,20 @@
+LICENCES
+========
+
+image/tigervnc/*.patch
+    Our changes to the TigerVNC server. GNU General Public License, version
+    2 or later: GPL-2.txt. The server itself is not in here. When you build
+    the container, it downloads the server's source from Debian and compiles
+    it on your machine.
+
+seccomp.json
+    From Playwright, by Microsoft, and based on Docker's own profile. Apache
+    License 2.0: Apache-2.0.txt
+
+Everything else
+    Copyright (C) 2026 littlejackal. GNU General Public License, version 2
+    or later: GPL-2.txt
+
+Chromium, the fonts and the other programs in the container are not in here
+either. Docker downloads them from Debian, with their own licences, which
+are in /usr/share/doc inside the container.

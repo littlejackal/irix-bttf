@@ -1,0 +1,184 @@
+--- a/common/rfb/ComparingUpdateTracker.cxx
++++ b/common/rfb/ComparingUpdateTracker.cxx
+@@ -28,12 +28,22 @@
+ #include <rfb/LogWriter.h>
+ #include <rfb/util.h>
+ 
++#include <algorithm>
++#include <utility>
++
++#include <rfb/Configuration.h>
+ #include <rfb/ComparingUpdateTracker.h>
+ 
+ using namespace rfb;
+ 
+ static LogWriter vlog("ComparingUpdateTracker");
+ 
++static BoolParameter scrollDetection
++("ScrollDetection",
++ "Look for content that moved up or down, and send it as a copy "
++ "(needs CompareFB)",
++ true);
++
+ ComparingUpdateTracker::ComparingUpdateTracker(PixelBuffer* buffer)
+   : fb(buffer), oldFb(fb->getPF(), 0, 0), firstCompare(true),
+     enabled(true), totalPixels(0), missedPixels(0)
+@@ -77,6 +87,8 @@
+   for (i = rects.begin(); i != rects.end(); i++)
+     oldFb.copyRect(*i, copy_delta);
+ 
++  bool scrolled = scrollDetection && copied.is_empty() && detectScroll();
++
+   changed.get_rects(&rects);
+ 
+   Region newChanged;
+@@ -91,10 +103,138 @@
+     missedPixels += i->area();
+ 
+   if (changed == newChanged)
+-    return false;
++    return scrolled;
+ 
+   changed = newChanged;
++
++  return true;
++}
++
++// Scroll detection. The changed area is cut into columns, so that parts that
++// stay put, such as a page's sidebar, don't hide the parts that move. Every
++// row of every column gets a hash. Rows whose old position is unambiguous
++// vote for how far the content moved, and then all rows that match at that
++// distance are treated as copied. The comparison that follows checks every
++// copied pixel, so a wrong guess costs time but can't damage the picture.
++
++static const int ScrollColumn = 32;
++static const int ScrollMinSize = 96;
++static const int ScrollMinRun = 16;
++static const int ScrollMinVotes = 24;
++static const int ScrollMinArea = 16384;
++
++static uint64_t hashRow(const uint8_t* data, int bytes, bool* plain)
++{
++  uint64_t h = 0x9e3779b97f4a7c15ULL, first, v;
++  uint64_t diff = 0;
++
++  memcpy(&first, data, sizeof(first));
++  diff = (first >> 32) ^ (first & 0xffffffff);
++  for (int i = 0; i + 8 <= bytes; i += 8) {
++    memcpy(&v, data + i, sizeof(v));
++    diff |= v ^ first;
++    h = (h ^ v) * 0xff51afd7ed558ccdULL;
++    h ^= h >> 32;
++  }
++  *plain = diff == 0;
++  return h;
++}
++
++bool ComparingUpdateTracker::detectScroll()
++{
++  Rect r = changed.get_bounding_rect().intersect(fb->getRect());
++  const int height = r.height(), columns = r.width() / ScrollColumn;
++
++  if (fb->getPF().bpp != 32 || height < ScrollMinSize ||
++      r.width() < ScrollMinSize)
++    return false;
++
++  int newStride, oldStride;
++  const uint8_t* newData = fb->getBuffer(r, &newStride);
++  const uint8_t* oldData = oldFb.getBuffer(r, &oldStride);
++
++  std::vector<uint64_t> oldHash(columns * height), newHash(columns * height);
++  std::vector<int> votes(2 * height, 0);
++  std::vector< std::pair<uint64_t, int> > rows;
++
++  for (int c = 0; c < columns; c++) {
++    uint64_t* oh = &oldHash[c * height];
++    uint64_t* nh = &newHash[c * height];
++    std::vector<bool> newPlain(height);
++    bool plain, differs = false;
++
++    rows.clear();
++    for (int y = 0; y < height; y++) {
++      size_t x = c * ScrollColumn * 4;
++      oh[y] = hashRow(oldData + (size_t)y * oldStride * 4 + x,
++                      ScrollColumn * 4, &plain);
++      if (!plain)
++        rows.push_back(std::make_pair(oh[y], y));
++      nh[y] = hashRow(newData + (size_t)y * newStride * 4 + x,
++                      ScrollColumn * 4, &plain);
++      newPlain[y] = plain;
++      differs = differs || nh[y] != oh[y];
++    }
++    if (!differs)
++      continue;
+ 
++    std::sort(rows.begin(), rows.end());
++    for (int y = 0; y < height; y++) {
++      if (newPlain[y] || nh[y] == oh[y])
++        continue;
++      auto hit = std::lower_bound(rows.begin(), rows.end(),
++                                  std::make_pair(nh[y], 0));
++      if (hit == rows.end() || hit->first != nh[y])
++        continue;
++      auto next = hit + 1;
++      if (next != rows.end() && next->first == nh[y])
++        continue; // Seen more than once, so it says nothing
++      votes[y - hit->second + height]++;
++    }
++  }
++
++  int best = std::max_element(votes.begin(), votes.end()) - votes.begin();
++  int dy = best - height;
++  if (votes[best] < ScrollMinVotes || dy == 0)
++    return false;
++
++  Region moved;
++  int top = dy > 0 ? dy : 0, bottom = dy > 0 ? height : height + dy;
++  for (int c = 0; c < columns; c++) {
++    const uint64_t* oh = &oldHash[c * height];
++    const uint64_t* nh = &newHash[c * height];
++    int start = top;
++    for (int y = top; y <= bottom; y++) {
++      if (y < bottom && nh[y] == oh[y - dy])
++        continue;
++      // Rows that already look right at either end needn't be copied
++      int from = start, to = y;
++      while (from < to && nh[from] == oh[from]) from++;
++      while (to > from && nh[to - 1] == oh[to - 1]) to--;
++      if (to - from >= ScrollMinRun) {
++        int x = r.tl.x + c * ScrollColumn;
++        moved.assign_union(Region(Rect(x, r.tl.y + from,
++                                       x + ScrollColumn, r.tl.y + to)));
++      }
++      start = y + 1;
++    }
++  }
++
++  std::vector<Rect> rects;
++  int area = 0;
++  Point delta(0, dy);
++  moved.get_rects(&rects, delta.x <= 0, delta.y <= 0);
++  for (const Rect& rect : rects)
++    area += rect.area();
++  if (area < ScrollMinArea)
++    return false;
++
++  for (const Rect& rect : rects)
++    oldFb.copyRect(rect, delta);
++  copied = moved;
++  copy_delta = delta;
++  changed.assign_union(moved);
++
+   return true;
+ }
+ 
+--- a/common/rfb/ComparingUpdateTracker.h
++++ b/common/rfb/ComparingUpdateTracker.h
+@@ -45,6 +45,7 @@
+ 
+   private:
+     void compareRect(const Rect& r, Region* newchanged);
++    bool detectScroll();
+     PixelBuffer* fb;
+     ManagedPixelBuffer oldFb;
+     bool firstCompare;

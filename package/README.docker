@@ -1,0 +1,126 @@
+CHROMIUM ON AN SGI: THE BROWSER'S CONTAINER, @VERSION@
+====================================================
+
+This goes on a Linux PC or a Mac, not on the SGI. It builds and runs the
+browser there, and your SGI shows its window. It is one half of a test
+package:
+
+    1. @DOCKER@.tar.gz
+       This one. Do this first.
+    2. @SGI@.tar.gz
+       For the SGI. Do this second. Its README also says what to try, what
+       to report and what the known limits are.
+
+
+READ THIS FIRST: IT IS NOT ENCRYPTED
+------------------------------------
+
+The picture and everything you type cross your network unencrypted. Anyone
+on that network can read along.
+
+  - Use it only on a home network that you trust. Never over the internet.
+  - Do not type passwords into it, and do not use it for banking, mail or
+    anything else that is sensitive.
+
+
+WHAT YOU NEED
+-------------
+
+  - A Linux PC with an Intel or AMD processor (64-bit), and Docker. To see
+    if Docker works, type "docker version". It should show a Client and a
+    Server. If not, follow https://docs.docker.com/engine/install/
+    A Mac should work with Docker Desktop, but that has not been tried, and
+    nor has a machine with an ARM processor.
+  - At least 1 processor core and 2 GB of memory. 2 cores and 4 GB are
+    better, and 4 cores for video or animation in the whole window.
+  - 4 GB of free disk space, and internet access.
+  - A network to the SGI of 100 Mb/s or faster.
+
+
+SETTING IT UP
+-------------
+
+ 1. Find this machine's own address on your network, such as 192.168.1.20:
+
+        hostname -I                     (Linux: it is usually the first one)
+        ipconfig getifaddr en0          (Mac: use en1 if this shows nothing)
+
+    It should not change later, so give the machine a fixed address if you
+    can.
+
+ 2. Build and start the container, with your address in place of ADDRESS:
+
+        tar xzf @DOCKER@.tar.gz
+        cd @DOCKER@
+        ./run-browser ADDRESS
+
+    On Linux you may need "sudo ./run-browser ADDRESS". The first time, it
+    downloads Debian and Chromium and compiles the VNC server, which takes
+    5 to 20 minutes.
+
+ 3. At the end it shows a key of 32 letters and digits. You need it on the
+    SGI. To see it again: ./run-browser -key
+
+    Keep the key to yourself. Anyone on your network who has it can open
+    and use the browser.
+
+ 4. Recommended on Linux: let only the SGI connect. Ordinary firewall
+    rules do not cover Docker, so use this one, with your SGI's address:
+
+        sudo iptables -I DOCKER-USER -p tcp -m conntrack \
+          --ctorigdstport 5901:5902 --ctdir ORIGINAL \
+          ! -s SGI_ADDRESS -j DROP
+
+    It lasts until the machine restarts.
+
+Now go to the SGI, and follow the README in
+@SGI@.tar.gz.
+
+
+LATER ON
+--------
+
+  - After this machine restarts:    docker start irix-bttf
+  - To stop the container:          docker stop irix-bttf
+  - Pages and settings stay in the container until you remove it.
+
+
+IF SOMETHING GOES WRONG
+-----------------------
+
+run-browser says that Docker does not answer
+    Start Docker, or on Linux use sudo.
+
+run-browser fails while it builds
+    Report the last 20 lines. Debian may have changed its VNC server, and
+    then our changes to it need an update.
+
+Chromium stops at once, and "docker logs irix-bttf" mentions a
+sandbox or namespaces
+    Please report it with the name and version of your Linux. Do not turn
+    the sandbox off: it protects your machine from web pages.
+
+
+REMOVING IT
+-----------
+
+    ./run-browser -remove
+
+This removes the container with its pages and settings, the image and the
+key. Then delete this folder. If you added the firewall rule, run that
+command again with -D in place of -I, or restart the machine.
+
+
+WHAT IS IN HERE
+---------------
+
+    run-browser    builds, starts and removes the container
+    image/         the Dockerfile and the files that it uses
+    seccomp.json   lets Chromium's own sandbox work inside Docker
+    licences/      the licences. Start with licences/README
+
+Copyright (C) 2026 littlejackal. This is free software under the GNU General
+Public License, version 2 or later, and comes without any warranty.
+seccomp.json has a licence of its own.
+
+Version @VERSION@, built from commit @COMMIT@

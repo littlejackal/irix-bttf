@@ -1,0 +1,7 @@
+! Dark blue-violet with light text.
+BasicBackground:            #34324a
+TextForeground:             #ece9f5
+TextFieldBackground:        #1f1e30
+TextSelectedBackground:     #d08a3c
+TextSelectedForeground:     #000000
+ObliqueLabelFont:           Nimbus Sans Bold Italic 10

@@ -101,7 +101,7 @@ run_spec() {
 	t0=$(date +%s%N)
 	docker run -d --init --name $id-browser --network $id --shm-size=1g \
 		--cpus "$cpus" --memory "$memory" --memory-swap "$memory" \
-		--security-opt seccomp="$PWD/../display/seccomp.json" --security-opt no-new-privileges \
+		--security-opt seccomp="$PWD/../../docker/seccomp.json" --security-opt no-new-privileges \
 		-e DISPLAY=$screen whisperer-browser \
 		--remote-debugging-port=9222 --user-data-dir=/tmp/profile "$article" >/dev/null || return 1
 	# Shares the browser's network, so it can reach the debugging port and serve test pages.

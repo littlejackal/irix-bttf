@@ -10,29 +10,28 @@ The container keeps working [without anything on the SGI](theme.md) too: set
 
 ## 1. Start the container
 
-Make a key that only root can read:
-
-    sudo sh -c 'umask 077; openssl rand -hex 16 > browser.key'
-
 On the Docker host, let only the SGI in. Docker's published ports bypass
 ordinary firewall rules, so use its own chain. `eth0` is the host's network port:
 
     iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 5901:5902 --ctdir ORIGINAL ! -s SGI_ADDRESS -j DROP
 
-Then start it on one address of the host:
+Then start it, and show the key that it made for itself, with the script or with
+Docker Compose:
 
-    docker build -t irix-bttf docker
-    docker run -d --name browser --restart on-failure --init --shm-size=1g \
-      --security-opt seccomp=$PWD/tests/display/seccomp.json \
-      --security-opt no-new-privileges \
-      --user root \
-      -p HOST_ADDRESS:5901-5902:5901-5902 \
-      -v $PWD/browser.key:/run/secrets/browser-key:ro \
-      irix-bttf
+    cd docker
+    ./irix-bttf-server.sh start
 
-`--user root` is only for reading the key. The container then gives up root for
-good, before it starts the browser or opens a port. Without that, a page address
-like `file:///run/secrets/browser-key` would show the key.
+    docker compose up -d
+    docker exec irix-bttf show-key
+
+Both download the ready-made image. To use one address of the host only, put it
+after `start`, or in [compose.yaml](../docker/compose.yaml). The key is in a volume, so it stays the
+same when the container is replaced. To bring your own key, mount a file that
+only root can read at `/run/secrets/browser-key`.
+
+`user: root` is only for making and reading the key. The container then gives up
+root for good, before it starts the browser or opens a port. Without that, a page
+address like `file:///var/lib/irix-bttf/key` would show the key.
 
 **Trusted networks only.** The key never crosses the network, but the picture
 and your typing do, unencrypted. Don't type passwords into web pages yet.
@@ -47,7 +46,7 @@ into the folder that has the viewer's `browser` script, then:
     ./chromium -setup HOST
     Key (it is not shown):
 
-Type the key from `browser.key`. It is saved in `~/.irix-bttf`, which only
+Type the key that `show-key` showed. It is saved in `~/.irix-bttf`, which only
 you can read. From then on, run `chromium`.
 
 The first time, it warns that the network connection isn't encrypted. It opens the

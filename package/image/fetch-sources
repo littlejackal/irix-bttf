@@ -1,0 +1,31 @@
+#!/bin/sh
+# Download the Debian source packages that LISTS name, for the "source" image.
+# usage: fetch-sources OUT LIST...     as root, in a debian:13 container
+# A list has one "PACKAGE VERSION" on each line. The release image holds its own.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+set -eu
+out=$1; shift
+mkdir -p "$out/chromium" "$out/rest"
+sort -u "$@" > "$out/list"
+sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends ca-certificates dpkg-dev >/dev/null
+chown -R _apt "$out/chromium" "$out/rest"
+while read -r package version; do
+	case $package in chromium) cd "$out/chromium";; *) cd "$out/rest";; esac
+	apt-get source -qq --download-only "$package=$version" </dev/null >/dev/null 2>&1 && continue
+	# Debian's archive keeps only the newest version. Its snapshots keep all.
+	echo "$package $version: from snapshot.debian.org"
+	command -v debsnap >/dev/null || apt-get install -y -qq --no-install-recommends devscripts libwww-perl libjson-perl >/dev/null
+	debsnap --force --destdir . "$package" "$version" </dev/null
+done < "$out/list"
+# Every package must have its .dsc and all the files that it names, unchanged.
+cd "$out"
+while read -r package version; do
+	file=${package}_${version#*:}.dsc
+	dsc=$(find chromium rest -name "$file")
+	[ -n "$dsc" ] || { echo "No source for $package $version" >&2; exit 1; }
+	(cd "$(dirname "$dsc")" && sed -n '/^Checksums-Sha256:/,/^[^ ]/s/^ \([0-9a-f]*\) [0-9]* \(.*\)/\1  \2/p' "$file" | sha256sum --check --quiet --strict)
+done < list
+echo "$(wc -l < list) source packages, $(du -sh . | cut -f1)"

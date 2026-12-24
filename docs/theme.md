@@ -14,7 +14,7 @@ alone. Without a palette file you get an IRIX-style grey.
 
        docker build -t irix-bttf docker
        docker run -d --name browser --init --shm-size=1g \
-         --security-opt seccomp=$PWD/tests/display/seccomp.json \
+         --security-opt seccomp=$PWD/docker/seccomp.json \
          --security-opt no-new-privileges \
          -e DISPLAY=sgi:0 \
          -v $PWD/my.palette:/etc/irix-theme/palette:ro \

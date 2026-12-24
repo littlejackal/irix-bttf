@@ -10,7 +10,7 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends xvfb python3-pil && rm -rf /var/lib/apt/lists/*
 USER browser
 D
-docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="$PWD/tests/display/seccomp.json" --security-opt no-new-privileges \
+docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="$PWD/docker/seccomp.json" --security-opt no-new-privileges \
 	-v "$build/tuned:/src:ro" -v "$PWD/tests/native-viewer/video.html:/video.html:ro" viewer-displays <<'S'
 set -e
 cp -r /src /tmp/src; cd /tmp/src/vncviewer

@@ -21,7 +21,7 @@ trap 'clean; rm -rf "$t"' EXIT
 clean; docker network create ws-net >/dev/null
 (umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$t/key"); chmod 755 "$t"
 docker run -d --name ws-browser --user root --network ws-net --init --shm-size=1g \
-	--security-opt seccomp="$root/tests/display/seccomp.json" --security-opt no-new-privileges \
+	--security-opt seccomp="$root/docker/seccomp.json" --security-opt no-new-privileges \
 	-v "$t/key:/run/secrets/browser-key:ro" "$image" 'data:text/html,<title>First page</title>one' >/dev/null
 docker run -d --name ws-sgi --network ws-net --init -v "$build/tuned:/src:ro" -v "$root:/repo:ro" whisperer-sgi-motif \
 	sh -c 'Xvfb :0 -screen 0 1600x1200x24 >/dev/null 2>&1 & sleep 1; exec mwm -display :0' >/dev/null

@@ -5,7 +5,7 @@
 set -eu
 build=$(cd "$1" && pwd); server=${2:+-v $(realpath "$2"):/usr/bin/Xtigervnc:ro}; cd "$(dirname "$0")/.."
 # shellcheck disable=SC2086
-docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="$PWD/tests/display/seccomp.json" --security-opt no-new-privileges \
+docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="$PWD/docker/seccomp.json" --security-opt no-new-privileges \
 	$server -v "$build/tuned:/src:ro" -v "$PWD/tests/native-viewer/video.html:/video.html:ro" viewer-title <<'S'
 set -e
 cp -r /src /tmp/src; cd /tmp/src/vncviewer

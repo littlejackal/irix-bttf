@@ -1,0 +1,26 @@
+# The browser for your SGI. To start it, and to see the key that the SGI asks for:
+#   docker compose up -d
+#   docker exec irix-bttf show-key
+name: irix-bttf
+services:
+  browser:
+    image: ghcr.io/littlejackal/irix-bttf
+    container_name: irix-bttf
+    restart: unless-stopped
+    init: true
+    shm_size: 1g
+    # Only to make and read the key. The container gives up root before it starts the browser.
+    user: root
+    security_opt:
+      - seccomp:./seccomp.json    # Chromium's own sandbox needs it
+      - no-new-privileges:true
+    ports:
+      # Not encrypted: for a home network that you trust, never the internet.
+      # To use one network only, put this machine's address there in front: 192.168.1.20:5901-5902:5901-5902
+      - 5901-5902:5901-5902
+    volumes:
+      - key:/var/lib/irix-bttf
+volumes:
+  key:
+    # irix-bttf-server.sh uses the same one, so the key stays the same if you change over.
+    name: irix-bttf-key

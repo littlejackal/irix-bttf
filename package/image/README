@@ -1,0 +1,23 @@
+CHROMIUM ON AN SGI: THE BROWSER'S CONTAINER IMAGE, @VERSION@
+
+This image holds:
+
+  - Programs and fonts from Debian 13, Chromium among them, unchanged. Each
+    one's licence is in /usr/share/doc/PACKAGE/copyright, and the full texts
+    of the common licences are in /usr/share/common-licenses.
+  - The TigerVNC server, /usr/bin/Xtigervnc, changed by us and built from
+    Debian's source. GNU General Public License, version 2 or later.
+  - Our own scripts, in /usr/local/bin. Copyright (C) 2026 littlejackal, GNU
+    General Public License, version 2 or later: GPL-2.txt in this folder.
+
+All of it comes without any warranty.
+
+The source of all of it, with our changes to TigerVNC and the files that
+build this image, is in a second image in the same place, about 2 GB:
+
+    docker create --name source @IMAGE@:@VERSION@-source none
+    docker cp source:/source .
+    docker rm source
+
+The file "sources" in this folder lists the Debian source packages, and
+"packages" the installed ones.

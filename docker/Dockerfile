@@ -10,7 +10,9 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.s
 COPY tigervnc /patches
 RUN cd /build/tigervnc-*/ && cat /patches/*.patch | patch -p1 \
  && DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us \
- && cp debian/tigervnc-standalone-server/usr/bin/Xtigervnc /Xtigervnc
+ && cp debian/tigervnc-standalone-server/usr/bin/Xtigervnc /Xtigervnc \
+ && { echo "tigervnc $(dpkg-parsechangelog -S Version)"; \
+	dpkg-query -W -f '${source:Package} ${source:Version}\n' xorg-server-source; } > /vnc-sources
 
 # The locale that start-chromium uses.
 FROM debian:13-slim AS locale
@@ -28,12 +30,15 @@ RUN apt-get update \
 	xsettingsd xtightvncviewer \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m browser \
+ && install -d -m 700 /var/lib/irix-bttf \
  && sed -i 's|</applications>|<application role="browser" type="normal"><decor>no</decor></application>&|' \
 	/etc/xdg/openbox/rc.xml
 COPY --from=locale /gv_GB.UTF-8 /usr/lib/locale/gv_GB.UTF-8
 COPY --from=vnc /Xtigervnc /usr/bin/Xtigervnc
+# The source packages it was built from, for package/image.
+COPY --from=vnc /vnc-sources /usr/local/share/vnc-sources
 COPY announce-title apply-palette irix-theme mirror-window pick-position \
-	serve-launcher show-browser start start-chromium /usr/local/bin/
+	serve-launcher show-browser show-key start start-chromium /usr/local/bin/
 COPY palettes/default.palette /etc/irix-theme/palette
 USER browser
 WORKDIR /home/browser

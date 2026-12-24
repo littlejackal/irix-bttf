@@ -13,7 +13,7 @@ Start the container so that only the SGI can reach it. Docker's published ports 
     docker build -t irix-bttf docker      # from the repo root, like the next one
     docker build -t nvdemo -f tests/native-viewer/Dockerfile .
     docker run -d --rm --name nvtest --init --shm-size=1g -p HOST_ADDRESS:5907:5901 \
-      --security-opt seccomp=tests/display/seccomp.json --security-opt no-new-privileges -v $PWD/pw:/pw:ro nvdemo
+      --security-opt seccomp=docker/seccomp.json --security-opt no-new-privileges -v $PWD/pw:/pw:ro nvdemo
 
 The password and the picture cross the network unencrypted, so this is for a test on a trusted network only.
 

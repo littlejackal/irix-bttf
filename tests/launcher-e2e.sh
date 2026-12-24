@@ -1,12 +1,13 @@
 #!/bin/sh
 # Opens the browser through the launcher, with a second container as the SGI.
 # usage: tests/launcher-e2e.sh BUILD [PICTURES]
+# With NO_BUILD=1 it tests the image that IMAGE names, as it is.
 # BUILD is made by viewer/fetch.sh. Screenshots go to PICTURES. Needs Docker on Linux.
 set -eu
 build=$(cd "$1" && pwd); pictures=${2:-}; cd "$(dirname "$0")/.."; root=$PWD
 [ -z "$pictures" ] || { mkdir -p "$pictures"; pictures=$(cd "$pictures" && pwd); }
 image=${IMAGE:-whisperer-launcher}
-docker build -q -t "$image" docker >/dev/null
+[ -n "${NO_BUILD:-}" ] || docker build -q -t "$image" docker >/dev/null
 docker build -q -t whisperer-sgi - <<'D' >/dev/null
 FROM debian:13-slim
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libxaw7-dev libjpeg-dev zlib1g-dev \
@@ -20,11 +21,9 @@ t=$(mktemp -d)
 clean() { docker rm -f wl-browser wl-sgi >/dev/null 2>&1 || true; docker network rm wl-net >/dev/null 2>&1 || true; }
 trap 'clean; rm -rf "$t"' EXIT
 clean; docker network create wl-net >/dev/null
-(umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$t/key"); chmod 755 "$t"
-chown 0 "$t/key"
 docker run -d --name wl-browser --user root --network wl-net --init --shm-size=1g \
-	--security-opt seccomp="$root/tests/display/seccomp.json" --security-opt no-new-privileges \
-	-e PASSWORD_SECONDS=15 -v "$t/key:/run/secrets/browser-key:ro" "$image" 'data:text/html,<title>First page</title>one' >/dev/null
+	--security-opt seccomp="$root/docker/seccomp.json" --security-opt no-new-privileges \
+	-e PASSWORD_SECONDS=15 "$image" 'data:text/html,<title>First page</title><body bgcolor=3a7bd5>one' >/dev/null
 docker run -d --name wl-sgi --network wl-net --init -v "$build/tuned:/src:ro" -v "$root:/repo:ro" whisperer-sgi \
 	sh -c 'Xvfb :0 -screen 0 1600x1200x24 >/dev/null 2>&1 & sleep 1; exec mwm -display :0' >/dev/null
 
@@ -43,6 +42,12 @@ gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../vncviewer-
 	-DMITSHM -lXaw -lXmu -lXt -lXext -lX11 -ljpeg -lz
 cd ..; cp /repo/viewer/browser .; gcc -O1 -DSCHEMES="\"/home/sgi/schemes\"" -o chromium /repo/launcher/chromium.c -lX11'
 
+for _ in 1 2 3 4 5 6 7 8 9 10; do docker exec wl-browser show-key > "$t/key" 2>/dev/null && break; sleep 1; done
+check "makes a key of its own" "$(grep -c -x '[0-9a-f]\{32\}' "$t/key")" 1
+docker restart -t 2 wl-browser >/dev/null; sleep 2
+check "keeps it after a restart" "$(docker exec wl-browser show-key)" "$(cat "$t/key")"
+check "only root can read it" "$(docker exec wl-browser stat -c '%U %a' /var/lib/irix-bttf /var/lib/irix-bttf/key | tr '\n' ' ')" "root 700 root 600 "
+
 scheme One <<'P'
 #ifdef GAMMA_1_0
 #define BasicBackground #a0b8a0
@@ -57,6 +62,13 @@ docker exec -d -e DISPLAY=:0 wl-sgi sh -c 'w/chromium > first.log 2>&1; echo "ex
 check "opens with the page's title, at the default size" "$(wait_window)" "First page - Chromium 1280x960"
 shot one
 check "uses the SGI's colours" "$([ "0$(colour '#a0b8a0')" -gt 10000 ] && echo yes)" yes
+check "draws the page" "$([ "0$(colour '#3a7bd5')" -gt 100000 ] && echo yes)" yes
+# The host's view: a sandboxed page has its own user namespace.
+check "Chromium's sandbox is on" "$(
+	set -- $(docker top wl-browser -eo pid,args | awk '/--type=renderer/ {print $1}')
+	[ $# -gt 0 ] || echo "no page process"
+	for p; do [ "$(readlink "/proc/$p/ns/user")" != "$(readlink /proc/self/ns/user)" ] || echo "page process without"; done
+	docker top wl-browser -eo pid,args | grep -o -e --no-sandbox | head -1)" ""
 check "no secret in the process list" "$(sgi ps -ef | grep -c -F "$(cat "$t/key")" || true)" 0
 before=$(docker exec wl-browser cksum /home/browser/.config/vnc-password); sleep 12
 check "the VNC password is replaced once its time is up" "$([ "$before" != "$(docker exec wl-browser cksum /home/browser/.config/vnc-password)" ] && echo yes)" yes
@@ -81,7 +93,7 @@ check "a wrong key" "$(sgi sh -c 'mkdir -p other; echo 00000000000000000000 | HO
 check "the viewer without the launcher" "$(sgi sh -c 'echo password | timeout 20 w/browser wl-browser::5901 -autopass 2>&1 | grep -c -i "authentication fail"' || true)" 1
 check "the window is still there" "$(window)" "First page - Chromium 1024x768"
 
-check "the browser's user can't read the key" "$(docker exec -u browser wl-browser sh -c 'cat /run/secrets/browser-key /proc/[0-9]*/fd/0 2>/dev/null' < /dev/null | grep -c -F "$(cat "$t/key")" || true)" 0
+check "the browser's user can't read the key" "$(docker exec -u browser wl-browser sh -c 'show-key; cat /var/lib/irix-bttf/key /proc/[0-9]*/fd/0 2>/dev/null' < /dev/null | grep -c -F "$(cat "$t/key")" || true)" 0
 check "nothing runs as root but Docker's init" "$(docker exec -u browser wl-browser sh -c 'for p in /proc/[0-9]*; do [ "$(sed -n "s/^Uid:.\([0-9]*\).*/\1/p" $p/status 2>/dev/null)" != 0 ] || cat $p/comm; done')" docker-init
 # Real, effective, saved and file system ids, then the groups, capability sets and the lock against new rights.
 check "root can't be regained" "$(docker exec wl-browser sh -c 'for p in /proc/[0-9]*; do grep -q "serve-[l]auncher" $p/cmdline && cat $p/status; done' \

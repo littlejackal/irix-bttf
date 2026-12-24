@@ -27,14 +27,47 @@ does and doesn't do.
 Download the packages from the
 [releases page](https://github.com/littlejackal/irix-bttf/releases):
 
-1. `irix-bttf-docker` builds and runs the browser. Do this first.
-2. `irix-bttf-sgi` has programs for the SGI that run where you unpack them.
+1. `irix-bttf-server.sh` runs the browser on a Linux PC or a Mac that has
+   Docker. Do this first.
+2. `irix-bttf-sgi` has programs for the SGI that run where you unpack them. Its
+   README takes you through it.
 
-Each has a README that takes you through it. `irix-bttf-source` is the
-source of the SGI programs, which you don't need to use the browser.
+`irix-bttf-source` is the source of the SGI programs, which you don't need to
+use the browser.
 
 The PC needs at least 1 core, 2 GB of memory and a 100 Mb/s network to the SGI:
 [hardware requirements](docs/hardware-requirements.md).
+
+### Start the browser
+
+Use the script or Docker Compose, whichever you prefer. Both download the same
+ready-made image. On Linux you may need `sudo` in front of the commands.
+
+With the script, which shows the address and key that the SGI asks for:
+
+    sh irix-bttf-server.sh start
+
+It can also `stop`, `update` and `remove` it. Run it alone to see how.
+
+With Docker Compose, put [compose.yaml](docker/compose.yaml) and
+[seccomp.json](docker/seccomp.json) in one folder, and there:
+
+    docker compose up -d
+    docker exec irix-bttf show-key
+
+`irix-bttf-docker` on the releases page has both ways, with a longer README.
+
+### Build the image yourself
+
+You only need this to change something. It takes 5 to 20 minutes:
+
+    git clone https://github.com/littlejackal/irix-bttf
+    cd irix-bttf/docker
+    docker build -t ghcr.io/littlejackal/irix-bttf .
+    ./irix-bttf-server.sh start
+
+`docker compose up -d` works here too. Both use your image, because it has the
+same name, until you download a newer one.
 
 ## Status
 
@@ -86,7 +119,7 @@ Copyright (C) 2026 littlejackal. This project is free software under the
 [GNU General Public License](COPYING), version 2 or (at your option) any later
 version. It comes without any warranty.
 
-[seccomp.json](tests/display/seccomp.json) is Playwright's, under the
+[seccomp.json](docker/seccomp.json) is Playwright's, under the
 [Apache License 2.0](package/licences/Apache-2.0.txt). The patches in
 [viewer/](viewer) and [docker/tigervnc/](docker/tigervnc) change TightVNC and
 TigerVNC, which have the same licence as this project and copyright holders of

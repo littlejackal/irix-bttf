@@ -1,28 +1,33 @@
 #!/bin/sh
 # Container entry point. It shows the browser in one of two ways:
 # - DISPLAY is set: a viewer in this container opens a window on that X display.
-# - A key is mounted at /run/secrets/browser-key: wait for the launcher on the
-#   SGI, which opens its own viewer. See docs/launcher.md.
+# - Otherwise, started as root: wait for the launcher on the SGI, which opens its
+#   own viewer. The key is the one mounted at /run/secrets/browser-key, or one
+#   that is made here at the first start. See docs/launcher.md.
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 littlejackal
 set -eu
 target=${DISPLAY:-}
 key=/run/secrets/browser-key
 password=$HOME/.config/vnc-password
-if [ -z "$target" ] && [ ! -e "$key" ]; then
-	echo "start: set DISPLAY to an X display, or mount a key at $key" >&2
-	exit 1
-fi
 if [ -n "$target" ] && [ "$(id -u)" = 0 ]; then
 	echo "start: leave out \"--user root\" when DISPLAY is set, it is only for the launcher" >&2
 	exit 1
 elif [ "$(id -u)" = 0 ]; then
+	if [ ! -e "$key" ]; then
+		key=/var/lib/irix-bttf/key
+		if [ ! -s "$key" ]; then
+			(umask 077; od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > "$key.new")
+			mv "$key.new" "$key"
+		fi
+		echo "start: to see the key for the SGI: docker exec irix-bttf show-key"
+	fi
 	# Only root may read the key. Open it, then carry on as the browser's user.
 	export HOME=/home/browser KEY_IS_OPEN=1
 	exec setpriv --reuid=browser --regid=browser --init-groups --inh-caps=-all \
 		--bounding-set=-all --no-new-privs "$0" "$@" < "$key"
 elif [ -z "$target" ] && [ -z "${KEY_IS_OPEN:-}" ]; then
-	echo "start: the launcher needs \"docker run --user root\", to read the key" >&2
+	echo "start: set DISPLAY to an X display, or use \"docker run --user root\" for the launcher, to read its key" >&2
 	exit 1
 fi
 export DISPLAY=:1

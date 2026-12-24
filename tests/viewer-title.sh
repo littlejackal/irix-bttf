@@ -9,7 +9,7 @@ USER root
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev libxaw7-dev libjpeg-dev zlib1g-dev && rm -rf /var/lib/apt/lists/*
 USER browser
 D
-docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="$PWD/tests/display/seccomp.json" --security-opt no-new-privileges \
+docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="$PWD/docker/seccomp.json" --security-opt no-new-privileges \
 	-v "$build/tuned:/src:ro" -v "$PWD/docker:/docker:ro" -v "$PWD/viewer/browser:/browser:ro" viewer-title <<'S'
 set -e
 mkdir /tmp/w; cp -r /src /tmp/w/; cp /browser /tmp/w/; cd /tmp/w/src/vncviewer

@@ -10,10 +10,10 @@ Measures how well a containerised Chromium shows up on a remote X display throug
 To check the sandbox on its own:
 
     docker run --rm --init --shm-size=1g \
-      --security-opt seccomp=$PWD/seccomp.json --security-opt no-new-privileges \
+      --security-opt seccomp=$PWD/../../docker/seccomp.json --security-opt no-new-privileges \
       -v $PWD/sandbox-probe.sh:/probe.sh:ro sbtest bash /probe.sh
 
-- `seccomp.json` is Playwright's Docker profile: Docker's default plus permission to create user namespaces. Without it Chromium won't start with its sandbox on.
+- `docker/seccomp.json` is Playwright's Docker profile: Docker's default plus permission to create user namespaces. Without it Chromium won't start with its sandbox on.
 - ImageMagick's `import` rings the X bell, and VNC passes that on. Use `import -silent`.
 
 ## Results, 2026-12-23

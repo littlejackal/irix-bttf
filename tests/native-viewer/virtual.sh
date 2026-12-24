@@ -7,7 +7,7 @@ set -eu
 build=$(cd "$1" && pwd); test=${2:-scroll}; mbit=${3:-}; shift $(($# < 3 ? $# : 3)); cd "$(dirname "$0")/../.."
 name=nvvirtual$$
 trap 'docker rm -f $name >/dev/null' EXIT
-docker run -d --name $name --init --shm-size=1g --entrypoint sleep --security-opt seccomp="$PWD/tests/display/seccomp.json" \
+docker run -d --name $name --init --shm-size=1g --entrypoint sleep --security-opt seccomp="$PWD/docker/seccomp.json" \
 	--security-opt no-new-privileges -v "$build/tuned:/src:ro" viewer-title 600 >/dev/null
 [ -z "$mbit" ] || nsenter -t "$(docker inspect -f '{{.State.Pid}}' $name)" -n tc qdisc add dev lo root tbf rate "${mbit}mbit" burst 128k latency 50ms
 docker exec -i -e TEST="$test" -e EXACT="${EXACT:-}" -e PAGE="${PAGE:-https://en.wikipedia.org/wiki/Silicon_Graphics}" $name bash -s -- "$@" <<'S'

@@ -4,7 +4,7 @@
 cd "$(dirname "$0")"; C=${1:?usage: run.sh HOST:0}; mkdir -p out
 echo "@@1 drawing"
 docker run --rm -e DISPLAY=$C vnctest x11perf -time 3 -repeat 2 -putimage500 -putimage100 -copywinwin500 -copypixwin500 2>&1 | grep trep
-docker run -d --rm --name cwvnc --init --shm-size=1g --security-opt seccomp=$PWD/seccomp.json --security-opt no-new-privileges -v $PWD/start.sh:/start.sh:ro -v $PWD/anim.html:/tmp/anim.html:ro fpstest /start.sh >/dev/null
+docker run -d --rm --name cwvnc --init --shm-size=1g --security-opt seccomp=$PWD/../../docker/seccomp.json --security-opt no-new-privileges -v $PWD/start.sh:/start.sh:ro -v $PWD/anim.html:/tmp/anim.html:ro fpstest /start.sh >/dev/null
 sleep 6
 docker exec -d -e DISPLAY=$C cwvnc sh -c 'exec xtightvncviewer -encodings "copyrect raw" -geometry +300+40 localhost:1 >/tmp/viewer.log 2>&1'
 sleep 6

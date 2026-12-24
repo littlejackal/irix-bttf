@@ -141,6 +141,7 @@ which only the maintainer can read.
 | [The client](docs/client.md) | The window, all settings, and how the connection is protected |
 | [Colours](docs/theme.md) | Your own palette for the browser |
 | [Hardware requirements](docs/hardware-requirements.md) | How much server you need, with measurements |
+| [Is it slow?](docs/performance.md) | How to find out why, for you or for an AI agent |
 | [The VNC viewer](client/viewer/README.md) | What is inside the client, and how to build it |
 | [Compromises](COMPROMISES.md) | What is left out, and why |
 

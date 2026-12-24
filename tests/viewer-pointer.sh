@@ -7,7 +7,7 @@ docker run --rm -i --init --entrypoint sh -v "$build/tuned:/src:ro" -v "$PWD/vie
 set -e
 mkdir /tmp/w; cp -r /src /tmp/w/; cp /browser /tmp/w/; cd /tmp/w/src/vncviewer
 sed -i 's/out_color_space = JCS_RGB/out_color_space = JCS_EXT_RGBX/' tight.c
-gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../../vncviewer-tuned argsresources.c caps.c colour.c cursor.c \
+gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../../bttf-viewer argsresources.c caps.c colour.c cursor.c \
 	desktop.c dialogs.c fullscreen.c listen.c misc.c popup.c rfbproto.c selection.c shm.c sockets.c tunnel.c vncviewer.c ../libvncauth/*.c \
 	-DMITSHM -lXaw -lXmu -lXt -lXext -lX11 -ljpeg -lz
 Xvnc :1 -SecurityTypes None -localhost -geometry 800x600 -depth 24 -CompareFB 1 >/dev/null 2>&1 &
@@ -49,7 +49,7 @@ check("own pointer hidden while something else moves the browser's", sum(shape("
 move(":2", 310, 310)
 check("own pointer back after a move", sum(shape(":2")[4]) > 10 and painted(":2") == 0)
 move(":1", 50, 60)
-v = subprocess.Popen(["/tmp/w/vncviewer-tuned", "-viewonly", "-x11cursor", "-encodings", "copyrect tight", "localhost:1"], env={"DISPLAY": ":2", "PATH": "/usr/bin"}, stdout=-3, stderr=-3)
+v = subprocess.Popen(["/tmp/w/bttf-viewer", "-viewonly", "-x11cursor", "-encodings", "copyrect tight", "localhost:1"], env={"DISPLAY": ":2", "PATH": "/usr/bin"}, stdout=-3, stderr=-3)
 time.sleep(2)
 at = subprocess.run(["xdotool", "getmouselocation"], env={"DISPLAY": ":1", "PATH": "/usr/bin"}, capture_output=True).stdout
 check("a viewer that only watches leaves the pointer alone", v.poll() is None and at.startswith(b"x:50 y:60 "))

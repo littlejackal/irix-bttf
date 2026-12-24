@@ -1,11 +1,13 @@
 LICENCES
 ========
 
-vncviewer-tuned
+bttf-client
+    One program, with these parts:
+
     TightVNC 1.3.10's viewer with our changes. GNU General Public License,
     version 2 or later: GPL-2.txt. The complete source, with our changes,
     is in @SOURCE@.tar.gz, which comes from the
-    same place as this package. You may pass the viewer on under the same
+    same place as this package. You may pass the program on under the same
     licence, with its source.
 
     It contains two libraries:
@@ -13,7 +15,7 @@ vncviewer-tuned
       Independent JPEG Group. libjpeg.txt
     - zlib 1.2.13. zlib.txt
 
-Everything else (chromium, chromium-settings, the icon and the scripts)
+Everything else, in the program and around it
     Copyright (C) 2026 littlejackal. GNU General Public License, version 2
     or later: GPL-2.txt. The source is in the same archive.
 

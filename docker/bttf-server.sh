@@ -1,17 +1,17 @@
 #!/bin/sh
-# Download and run the browser for your SGI, on a Linux PC or a Mac with Docker.
-# usage: sh irix-bttf-server.sh start [ADDRESS]   start it, and show the key that the SGI asks for
-#        sh irix-bttf-server.sh key               show the key again
-#        sh irix-bttf-server.sh stop              stop it
-#        sh irix-bttf-server.sh update            get the newest version. Pages and browser settings are lost
-#        sh irix-bttf-server.sh remove            remove it all: pages, settings, key and image
+# Download and run the server, which is the browser for your SGI, on a Linux PC or a Mac with Docker.
+# usage: sh bttf-server.sh start [ADDRESS]   start it, and show the key that the SGI asks for
+#        sh bttf-server.sh key               show the key again
+#        sh bttf-server.sh stop              stop it
+#        sh bttf-server.sh update            get the newest version. Pages and browser settings are lost
+#        sh bttf-server.sh remove            remove it all: pages, settings, key and image
 # ADDRESS is one of this machine's own, to listen only there. Without it, it listens on all of them.
 # Not encrypted: for a home network that you trust, never the internet.
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 littlejackal
 set -eu
-image=${IMAGE:-ghcr.io/littlejackal/irix-bttf}
-name=irix-bttf volume=irix-bttf-key
+image=${IMAGE:-ghcr.io/littlejackal/bttf-server}
+name=bttf-server volume=bttf-server-key
 here=$(cd "$(dirname "$0")" && pwd)
 
 # What Chromium's own sandbox needs from Docker. make-package.sh puts the file itself in here.
@@ -35,9 +35,9 @@ create() {
 	# Root only makes and reads the key. The container gives it up before it starts the browser.
 	docker run -d --name "$name" --user root --init --restart unless-stopped --shm-size 1g \
 		--security-opt seccomp="$profile" --security-opt no-new-privileges \
-		-p "${1:+$1:}5901-5902:5901-5902" -v "$volume:/var/lib/irix-bttf" "$image" >/dev/null || {
+		-p "${1:+$1:}5901-5902:5901-5902" -v "$volume:/var/lib/bttf-server" "$image" >/dev/null || {
 		docker rm -f "$name" >/dev/null 2>&1 || true
-		die "The container could not start. If a port is in use, stop the other program, often a VNC server."; }
+		die "The server could not start. If a port is in use, stop the other program, often a VNC server."; }
 }
 address() {
 	a=$(listens)
@@ -54,8 +54,8 @@ show() {
 	done
 	sleep 2
 	[ -n "$key" ] && [ "$(about '{{.State.Running}} {{.State.Restarting}}')" = "true false" ] || {
-		docker logs --tail 20 "$name" >&2; die "The browser's container does not run. Its last messages are above."; }
-	echo "The browser's container is running. On the SGI, use"
+		docker logs --tail 20 "$name" >&2; die "The server does not run. Its last messages are above."; }
+	echo "The server is running. On the SGI, use"
 	echo "  address: $(address)"
 	echo "  key:     $key"
 }
@@ -67,8 +67,6 @@ docker info >/dev/null 2>&1 || die "Docker doesn't answer. Is it running? On Lin
 case $1 in
 start)
 	if ! exists; then create "${2:-}"
-	elif ! about '{{range .Mounts}}{{.Destination}} {{end}}' | grep -q /var/lib/irix-bttf; then
-		die "The container $name is from release 0.1. To replace it, which makes a new key: sh $0 update"
 	elif [ $# = 2 ] && other=$(listens) && [ "$other" != "$2" ]; then
 		die "The container $name exists already, and listens on ${other:-all addresses}. Remove it first: docker rm -f $name"
 	else docker start "$name" >/dev/null; fi

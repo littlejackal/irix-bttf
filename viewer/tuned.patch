@@ -819,7 +819,7 @@ diff --color=never -ruN a/vncviewer/rfbproto.c b/vncviewer/rfbproto.c
 +  }
 +  name[n] = '\0';
 +  if (n > 0)
-+    XtVaSetValues(toplevel, XtNtitle, name, XtNiconName, name, NULL);
++    XtVaSetValues(toplevel, XtNtitle, name, XtNiconName, "BTTF", NULL);
 +  return True;
 +}
 +

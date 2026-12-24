@@ -14,4 +14,6 @@ for v in stock tuned; do
 	rm -rf "$v"; tar xjf dl/tightvnc.tar.bz2; mv vnc_unixsrc "$v"; rm -rf "$v/Xvnc" "$v/classes"
 	patch -s -p1 -d "$v" < "$here/$v.patch"
 done
+patch -s -p1 -d tuned < "$here/frame.patch"	# show the picture in bttf-client's window
+cp "$here/embedded.c" tuned/vncviewer/
 cp "$here/build-irix.sh" "$here/browser" "$here/selftest.c" "$here/../tests/native-viewer/pcpu.c" "$here/../tests/native-viewer/win.sh" "$here/../tests/display/fps/fps.c" .

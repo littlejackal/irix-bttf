@@ -12,8 +12,8 @@ build() {       # NAME ABI XAW
 	cp -r viewer work/$1
 	(cd work/$1 && ABI="$2" XAW="$3" VIEWERS=tuned ./build-irix.sh)
 	cp -r launcher work/$1/launcher
-	(cd work/$1/launcher && make clean && make CFLAGS="$2 -O1")
-	cp work/$1/vncviewer-tuned work/$1/launcher/chromium work/$1/launcher/chromium-settings bin/$1
+	(cd work/$1/launcher && make clean && make CFLAGS="$2 -O1" VIEWER=..)
+	cp work/$1/launcher/bttf-client bin/$1
 	strip bin/$1/*
 	echo "=== $1 is built"
 }

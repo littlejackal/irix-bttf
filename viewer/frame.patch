@@ -1,0 +1,275 @@
+diff -ru a/vncviewer/argsresources.c b/vncviewer/argsresources.c
+--- a/vncviewer/argsresources.c
++++ b/vncviewer/argsresources.c
+@@ -137,6 +137,9 @@
+ AppData appData;
+ 
+ static XtResource appDataResourceList[] = {
++  {"into", "Into", XtRString, sizeof(String),
++   XtOffsetOf(AppData, into), XtRImmediate, (XtPointer) 0},
++
+   {"shareDesktop", "ShareDesktop", XtRBool, sizeof(Bool),
+    XtOffsetOf(AppData, shareDesktop), XtRImmediate, (XtPointer) True},
+ 
+@@ -249,6 +252,7 @@
+   {"-nojpeg",        "*enableJPEG",         XrmoptionNoArg,  "False"},
+   {"-nocursorshape", "*useRemoteCursor",    XrmoptionNoArg,  "False"},
+   {"-x11cursor",     "*useX11Cursor",       XrmoptionNoArg,  "True"},
++  {"-into",          "*into",               XrmoptionSepArg, 0},
+   {"-autopass",      "*autoPass",           XrmoptionNoArg,  "True"}
+ 
+ };
+@@ -325,6 +329,7 @@
+ 	  "        -nocursorshape\n"
+ 	  "        -x11cursor\n"
+ 	  "        -autopass\n"
++	  "        -into <WINDOW-ID>\n"
+ 	  "\n"
+ 	  "Option names may be abbreviated, e.g. -bgr instead of -bgr233.\n"
+ 	  "See the manual page for more information."
+diff -ru a/vncviewer/desktop.c b/vncviewer/desktop.c
+--- a/vncviewer/desktop.c
++++ b/vncviewer/desktop.c
+@@ -22,7 +22,9 @@
+  */
+ 
+ #include <vncviewer.h>
++#ifndef BTTF_CLIENT
+ #include <X11/Xaw/Viewport.h>
++#endif
+ #include <X11/Xmu/Converters.h>
+ #ifdef MITSHM
+ #include <X11/extensions/XShm.h>
+@@ -42,6 +44,7 @@
+ extern void ConvertRect();
+ 
+ static Cursor CreateDotCursor();
++static void ParkPointer();
+ static void CopyBGR233ToScreen(CARD8 *buf, int x, int y, int width,int height);
+ static void HandleBasicDesktopEvent(Widget w, XtPointer ptr, XEvent *ev,
+ 				    Boolean *cont);
+@@ -64,6 +67,9 @@
+ {
+   int i;
+ 
++#ifdef BTTF_CLIENT		/* the window around ours scrolls */
++  form = viewport = toplevel;
++#else
+   form = XtVaCreateManagedWidget("form", formWidgetClass, toplevel,
+ 				 XtNborderWidth, 0,
+ 				 XtNdefaultDistance, 0, NULL);
+@@ -71,6 +77,7 @@
+   viewport = XtVaCreateManagedWidget("viewport", viewportWidgetClass, form,
+ 				     XtNborderWidth, 0,
+ 				     NULL);
++#endif
+ 
+   desktop = XtVaCreateManagedWidget("desktop", coreWidgetClass, viewport,
+ 				    XtNborderWidth, 0,
+@@ -205,6 +212,9 @@
+ 	modifierPressed[i] = False;
+       }
+     }
++    /* Not while a button is down: that is a drag. NotifyGrab isn't the pointer leaving. */
++    if (!(ev->xcrossing.state & 0x1f00) && ev->xcrossing.mode != NotifyGrab)
++      ParkPointer();
+     break;
+   }
+ }
+@@ -440,7 +450,16 @@
+ }
+ 
+ 
+-/* Tell the server where our pointer is, or the far corner if it's elsewhere. */
++/* Our pointer is elsewhere, so take the browser's off the page, or it keeps hovering
++   there. docker/announce-title keeps a pixel in this corner that isn't the browser's. */
++static void
++ParkPointer()
++{
++  if (!appData.viewOnly)
++    SendPointerEvent(si.framebufferWidth - 1, 0, 0);
++}
++
++/* Tell the server where our pointer is, or park it if it's elsewhere. */
+ void
+ SendFirstPointer()
+ {
+@@ -451,8 +470,8 @@
+   if (appData.viewOnly) return;
+   if (!XQueryPointer(dpy, desktopWin, &w, &w, &rx, &ry, &x, &y, &mask) || x < 0 || y < 0 ||
+       x >= si.framebufferWidth || y >= si.framebufferHeight) {
+-    x = si.framebufferWidth - 1;
+-    y = si.framebufferHeight - 1;
++    ParkPointer();
++    return;
+   }
+   SendPointerEvent(x, y, 0);
+ }
+diff -ru a/vncviewer/fullscreen.c b/vncviewer/fullscreen.c
+--- a/vncviewer/fullscreen.c
++++ b/vncviewer/fullscreen.c
+@@ -278,6 +278,7 @@
+ void
+ ToggleFullScreen(Widget w, XEvent *ev, String *params, Cardinal *num_params)
+ {
++  if (appData.into) return;	/* not inside another window */
+   if (appData.fullScreen) {
+     FullScreenOff();
+   } else {
+diff -ru a/vncviewer/misc.c b/vncviewer/misc.c
+--- a/vncviewer/misc.c
++++ b/vncviewer/misc.c
+@@ -75,8 +75,23 @@
+   dpyWidth = WidthOfScreen(DefaultScreenOfDisplay(dpy));
+   dpyHeight = HeightOfScreen(DefaultScreenOfDisplay(dpy));
+ 
+-  if (appData.fullScreen) {
++  if (appData.into) {
++    /* Start unmapped, so that the window manager never sees this window. */
++    Window root, into = strtoul(appData.into, NULL, 0);
++    int x, y;
++    unsigned int w, h, border, depth;
++    char *size = XtMalloc(64);
+ 
++    appData.fullScreen = False;
++    if (!XGetGeometry(dpy, into, &root, &x, &y, &w, &h, &border, &depth))
++      exit(1);
++    sprintf(size, "%ux%u+0+0", w, h);
++    XtVaSetValues(toplevel, XtNmappedWhenManaged, False, XtNwaitForWm, False,
++		  XtNgeometry, size,
++		  XtNmaxWidth, 32767, XtNmaxHeight, 32767, NULL);
++
++  } else if (appData.fullScreen) {
++
+     /* full screen - set position to 0,0, but defer size calculation until
+        widgets are realized */
+ 
+@@ -153,6 +168,12 @@
+ void
+ ToplevelInitAfterRealization()
+ {
++  if (appData.into) {
++    XtSetKeyboardFocus(toplevel, desktop);	/* keys come to the outer window */
++    ReportStatus();
++    XReparentWindow(dpy, XtWindow(toplevel), strtoul(appData.into, NULL, 0), 0, 0);
++    XMapWindow(dpy, XtWindow(toplevel));
++  }
+   if (appData.fullScreen) {
+     FullScreenOn();
+   }
+@@ -161,6 +182,61 @@
+   XSetWMProtocols(dpy, XtWindow(toplevel), &wmDeleteWindow, 1);
+   XtOverrideTranslations
+       (toplevel, XtParseTranslationTable ("<Message>WM_PROTOCOLS: Quit()"));
++}
++
++
++/*
++ * ReportStatus tells the program around us, about once a second while updates
++ * arrive, what its status bar shows. The property holds the picture's width and
++ * height, the display's depth, then for the last period: its milliseconds,
++ * updates, bytes received and JPEG rectangles. When nothing changes on the
++ * screen, nothing is sent.
++ */
++
++int jpegRects = 0;
++
++void
++ReportStatus(void)
++{
++  extern unsigned long rfbBytes;
++  static Atom status = None;
++  static unsigned long seen, bytes;
++  static struct timeval start, last;
++  static int updates;
++  struct timeval now;
++  unsigned long more;
++  long ms, rest;
++  char text[120];
++
++  if (!appData.into) return;
++  more = rfbBytes >= seen ? rfbBytes - seen : rfbBytes;	/* bench.h may clear it */
++  seen = rfbBytes;
++  gettimeofday(&now, NULL);
++#define SINCE(t) ((now.tv_sec - (t).tv_sec) * 1000 + (now.tv_usec - (t).tv_usec) / 1000)
++  if (status == None) {			/* no picture yet: only its size */
++    status = XInternAtom(dpy, "_BTTF_STATUS", False);
++    ms = 1000;
++  } else {
++    updates++;
++    bytes += more;
++    ms = SINCE(start);
++    rest = SINCE(last);
++    last = now;
++    if (rest > 1000) {			/* the first update after a rest */
++      start = now;
++      updates = 1;
++      bytes = more;
++      return;
++    }
++    if (ms < 1000) return;
++  }
++  sprintf(text, "%d %d %d %ld %d %lu %d", si.framebufferWidth, si.framebufferHeight,
++	  visdepth, ms, updates, bytes, jpegRects);
++  XChangeProperty(dpy, XtWindow(toplevel), status, XA_STRING, 8, PropModeReplace,
++		  (unsigned char *)text, strlen(text));
++  start = last = now;
++  updates = jpegRects = 0;
++  bytes = 0;
+ }
+ 
+ 
+diff -ru a/vncviewer/popup.c b/vncviewer/popup.c
+--- a/vncviewer/popup.c
++++ b/vncviewer/popup.c
+@@ -71,6 +71,7 @@
+   }
+ 
+   for (i = 1; i <= appData.popupButtonCount; i++) {
++    if (i == 3 && appData.into) continue;	/* no full screen inside a window */
+     sprintf(buttonName, "button%d", i);
+     XtVaGetSubresources(buttonForm, (XtPointer)&buttonType, buttonName,
+ 			"Button", resources, 1, NULL);
+diff -ru a/vncviewer/rfbproto.c b/vncviewer/rfbproto.c
+--- a/vncviewer/rfbproto.c
++++ b/vncviewer/rfbproto.c
+@@ -1294,6 +1294,7 @@
+ #endif
+ 
+     BenchUpdate();
++    ReportStatus();
+     if (!SendIncrementalFramebufferUpdateRequest())
+       return False;
+ 
+diff -ru a/vncviewer/tight.c b/vncviewer/tight.c
+--- a/vncviewer/tight.c
++++ b/vncviewer/tight.c
+@@ -551,6 +551,7 @@
+   CARD8 *compressedData;
+   int dx, dy;
+ 
++  jpegRects++;
+   compressedLen = (int)ReadCompactLen();
+   if (compressedLen <= 0) {
+     fprintf(stderr, "Incorrect data received from the server.\n");
+diff -ru a/vncviewer/vncviewer.h b/vncviewer/vncviewer.h
+--- a/vncviewer/vncviewer.h
++++ b/vncviewer/vncviewer.h
+@@ -109,6 +109,8 @@
+   Bool useX11Cursor;
+   Bool autoPass;
+ 
++  String into;			/* window of another program to show the picture in */
++
+ } AppData;
+ 
+ extern AppData appData;
+@@ -195,6 +197,8 @@
+ extern void SleepMs(int ms);
+ extern void ToplevelInitBeforeRealization();
+ extern void ToplevelInitAfterRealization();
++extern void ReportStatus(void);
++extern int jpegRects;
+ extern Time TimeFromEvent(XEvent *ev);
+ extern void Pause(Widget w, XEvent *event, String *params,
+ 		  Cardinal *num_params);

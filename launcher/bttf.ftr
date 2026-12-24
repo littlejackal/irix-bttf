@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 littlejackal
-# Desktop icon for the browser's launcher. install-icon fills in FOLDER.
+# Desktop icon for bttf-client. install-icon fills in FOLDER.
 TYPE IrixBttf
-	MATCH		(char(0) == 0x7f) && (string(1,3) == "ELF") && glob("chromium");
+	MATCH		(char(0) == 0x7f) && (string(1,3) == "ELF") && (glob("bttf-client") || glob("BTTF"));
 	LEGEND		Web browser, shown from another machine
 	SUPERTYPE	Executable
 	CMD OPEN	$LEADER > /dev/null 2>&1 < /dev/null
@@ -12,5 +12,5 @@ TYPE IrixBttf
 				} else {
 					include("/usr/lib/filetype/iconlib/generic.exec.closed.fti");
 				}
-				include("FOLDER/chromium.fti");
+				include("FOLDER/bttf.fti");
 			}

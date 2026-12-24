@@ -35,10 +35,10 @@ P=\$(docker inspect -f '{{.State.Pid}}' nvtest); nsenter -t \$P -n tc qdisc del 
 nsenter -t \$P -n tc qdisc show dev eth0
 X
  for M in ${METHODS:-raw sharp fast hextile stock}; do
-  case $M in tuned*|jpeg*) bin=tuned; opt="-encodings \"copyrect tight\" -quality ${Q:-6} -compresslevel 1";; sharp) bin=tuned; opt="-encodings \"copyrect tight\" -nojpeg -x11cursor -compresslevel 1";; fast) bin=tuned; opt="-encodings \"copyrect tight\" -quality 2 -x11cursor -compresslevel 1";; mid) bin=tuned; opt="-encodings \"copyrect tight\" -quality 5 -x11cursor -compresslevel 1";; stock) bin=stock; opt="-encodings \"copyrect tight\" -quality 6 -compresslevel 1";; hextile) bin=stock; opt="-encodings \"copyrect hextile\"";; nojpeg) bin=stock; opt="-encodings \"copyrect tight\" -nojpeg -compresslevel 1";; esac
+  case $M in tuned*|jpeg*) bin=bttf-viewer; opt="-encodings \"copyrect tight\" -quality ${Q:-6} -compresslevel 1";; sharp) bin=bttf-viewer; opt="-encodings \"copyrect tight\" -nojpeg -x11cursor -compresslevel 1";; fast) bin=bttf-viewer; opt="-encodings \"copyrect tight\" -quality 2 -x11cursor -compresslevel 1";; mid) bin=bttf-viewer; opt="-encodings \"copyrect tight\" -quality 5 -x11cursor -compresslevel 1";; stock) bin=vncviewer-stock; opt="-encodings \"copyrect tight\" -quality 6 -compresslevel 1";; hextile) bin=vncviewer-stock; opt="-encodings \"copyrect hextile\"";; nojpeg) bin=vncviewer-stock; opt="-encodings \"copyrect tight\" -nojpeg -compresslevel 1";; esac
   case $M in tuned2) opt="${opt/quality 6/quality 2}";; esac
   if [ $M = raw ]; then $C "docker exec -d -e DISPLAY=$SGI:0 nvtest xtightvncviewer -encodings 'copyrect raw' -passwd /pw -geometry +300+40 localhost:1"
-  else R "sh -c 'cd vncviewer-test; DISPLAY=:0; export DISPLAY; VNCSTAT=1; export VNCSTAT; nohup $RUNON ./vncviewer-$bin -passwd pw $opt -geometry +300+40 $HOST::5907 > $M.log 2>&1 & echo \$! > pid'"; fi
+  else R "sh -c 'cd vncviewer-test; DISPLAY=:0; export DISPLAY; VNCSTAT=1; export VNCSTAT; nohup $RUNON ./$bin -passwd pw $opt -geometry +300+40 $HOST::5907 > $M.log 2>&1 & echo \$! > pid'"; fi
   sleep 8
   go "https://en.wikipedia.org/wiki/Silicon_Graphics"; sleep 7; meas scroll 7 300 600 600 2
   go "file:///tmp/anim.html"; sleep 5; meas stripes 8 600 400 40 1

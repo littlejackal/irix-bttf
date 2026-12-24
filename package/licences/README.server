@@ -1,7 +1,7 @@
 LICENCES
 ========
 
-seccomp.json, and the copy of it in irix-bttf-server.sh
+seccomp.json, and the copy of it in bttf-server.sh
     From Playwright, by Microsoft, and based on Docker's own profile. Apache
     License 2.0: Apache-2.0.txt
 
@@ -14,4 +14,4 @@ The image that Docker downloads
     its own licence. The VNC server is TigerVNC with our changes, under the
     GPL version 2 or later. To read more, and to get the source of it all:
 
-    docker exec irix-bttf cat /usr/share/doc/this-image/README
+    docker exec bttf-server cat /usr/share/doc/this-image/README

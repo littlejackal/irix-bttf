@@ -3,8 +3,8 @@
 #
 # Build the browser's image for Intel/AMD and ARM, try it, and publish it on ghcr.io.
 #
-# A tag such as server-0.2 makes ghcr.io/OWNER/REPO:0.2, and :latest if it is the newest and not
-# like 0.2-rc1. Started by hand, it makes a test in a separate package, ghcr.io/OWNER/REPO-test.
+# A tag such as server-0.2 makes ghcr.io/OWNER/bttf-server:0.2, and :latest if it is the newest and not
+# like 0.2-rc1. Started by hand, it makes a test in a separate package, ghcr.io/OWNER/bttf-server-test.
 # The programs for the SGI have versions of their own, and build nothing here.
 #
 # Each version has a VERSION-source image with the source of everything in it, about 2 GB. The
@@ -38,7 +38,7 @@ jobs:
         with: {persist-credentials: false}
       - id: plan
         run: |
-          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          repo=${GITHUB_REPOSITORY,,}; image=ghcr.io/${repo/irix-bttf/bttf-server}
           commit=$(git rev-parse HEAD)
           if [ "$GITHUB_EVENT_NAME $GITHUB_REF_TYPE" = "push tag" ]; then kind=release version=${GITHUB_REF_NAME#server-}
           else kind=test version=test-$GITHUB_RUN_ID image=$image-test; fi
@@ -67,7 +67,7 @@ jobs:
           docker build --pull -t browser docker
           docker build -f package/image/Dockerfile --target release -t "$IMAGE:$VERSION-${{ matrix.arch }}" \
             --build-arg IMAGE="$IMAGE" --build-arg VERSION="$VERSION" \
-            --label org.opencontainers.image.title="${GITHUB_REPOSITORY#*/}" \
+            --label org.opencontainers.image.title="BTTF server" \
             --label org.opencontainers.image.description="Chromium for a Silicon Graphics workstation, shown over VNC" \
             --label org.opencontainers.image.version="$VERSION" \
             --label org.opencontainers.image.revision="$COMMIT" \

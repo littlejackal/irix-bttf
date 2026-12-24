@@ -1,9 +1,9 @@
 #!/bin/sh
-# Show the key that the SGI asks for: docker exec irix-bttf show-key
+# Show the key that the SGI asks for: docker exec bttf-server show-key
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 littlejackal
-for key in /run/secrets/browser-key /var/lib/irix-bttf/key; do
+for key in /run/secrets/browser-key /var/lib/bttf-server/key; do
 	[ ! -e "$key" ] || { cat "$key" && echo; exit; }
 done
-echo "There is no key yet. Is the container running? See: docker logs irix-bttf" >&2
+echo "There is no key yet. Is the server running? See: docker logs bttf-server" >&2
 exit 1

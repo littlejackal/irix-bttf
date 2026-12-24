@@ -1,0 +1,1411 @@
+diff --color -ru a/vncviewer/argsresources.c b/vncviewer/argsresources.c
+--- a/vncviewer/argsresources.c
++++ b/vncviewer/argsresources.c
+@@ -137,6 +137,9 @@
+ AppData appData;
+ 
+ static XtResource appDataResourceList[] = {
++  {"into", "Into", XtRString, sizeof(String),
++   XtOffsetOf(AppData, into), XtRImmediate, (XtPointer) 0},
++
+   {"shareDesktop", "ShareDesktop", XtRBool, sizeof(Bool),
+    XtOffsetOf(AppData, shareDesktop), XtRImmediate, (XtPointer) True},
+ 
+@@ -249,6 +252,7 @@
+   {"-nojpeg",        "*enableJPEG",         XrmoptionNoArg,  "False"},
+   {"-nocursorshape", "*useRemoteCursor",    XrmoptionNoArg,  "False"},
+   {"-x11cursor",     "*useX11Cursor",       XrmoptionNoArg,  "True"},
++  {"-into",          "*into",               XrmoptionSepArg, 0},
+   {"-autopass",      "*autoPass",           XrmoptionNoArg,  "True"}
+ 
+ };
+@@ -325,6 +329,7 @@
+ 	  "        -nocursorshape\n"
+ 	  "        -x11cursor\n"
+ 	  "        -autopass\n"
++	  "        -into <WINDOW-ID>\n"
+ 	  "\n"
+ 	  "Option names may be abbreviated, e.g. -bgr instead of -bgr233.\n"
+ 	  "See the manual page for more information."
+diff --color -ru a/vncviewer/cursor.c b/vncviewer/cursor.c
+--- a/vncviewer/cursor.c
++++ b/vncviewer/cursor.c
+@@ -92,6 +92,27 @@
+ static Cursor prevXCursor;
+ 
+ 
++/* bttf's window gives the colours of the user's own pointer in
++   BTTF_POINTER, as "INSIDE EDGE". They replace the browser's darker and
++   lighter one. Without them, or if they can't be read, nothing changes. */
++static void UseDesktopColors(XColor *fg, XColor *bg)
++{
++  char inside[32], edge[32], *s = getenv("BTTF_POINTER");
++  XColor in, out;
++  Colormap cm = DefaultColormap(dpy, DefaultScreen(dpy));
++
++  if (s == NULL || sscanf(s, "%31s %31s", inside, edge) != 2 ||
++      !XParseColor(dpy, cm, inside, &in) || !XParseColor(dpy, cm, edge, &out))
++    return;
++  if ((long)fg->red + fg->green + fg->blue <= (long)bg->red + bg->green + bg->blue) {
++    *fg = in;
++    *bg = out;
++  } else {
++    *fg = out;
++    *bg = in;
++  }
++}
++
+ Bool HandleXCursor(int xhot, int yhot, int width, int height)
+ {
+   rfbXCursorColors colors;
+@@ -150,6 +171,7 @@
+   fg.red   = (unsigned short)colors.foreRed   << 8 | colors.foreRed;
+   fg.green = (unsigned short)colors.foreGreen << 8 | colors.foreGreen;
+   fg.blue  = (unsigned short)colors.foreBlue  << 8 | colors.foreBlue;
++  UseDesktopColors(&fg, &bg);
+ 
+   for (i = 0; i < bytesData * 2; i++)
+     buf[i] = (char)_reverse_byte[(int)buf[i] & 0xFF];
+diff --color -ru a/vncviewer/desktop.c b/vncviewer/desktop.c
+--- a/vncviewer/desktop.c
++++ b/vncviewer/desktop.c
+@@ -22,7 +22,9 @@
+  */
+ 
+ #include <vncviewer.h>
++#ifndef BTTF_CLIENT
+ #include <X11/Xaw/Viewport.h>
++#endif
+ #include <X11/Xmu/Converters.h>
+ #ifdef MITSHM
+ #include <X11/extensions/XShm.h>
+@@ -41,7 +43,21 @@
+ extern Bool convertPixels;
+ extern void ConvertRect();
+ 
++/* See PutImageRect. */
++#define MAX_DIRTY 4096
++static XRectangle dirty[MAX_DIRTY];
++static int nDirty = 0;
++static long dirtyArea = 0;
++
++/* See CopyImageRect. */
++#define MAX_COPIES 64
++static struct { int sx, sy, x, y, width, height; } copies[MAX_COPIES];
++static int nCopies = 0;
++static Region stale, damaged;
++
++static void Damage(int x, int y, int width, int height);
+ static Cursor CreateDotCursor();
++static void ParkPointer();
+ static void CopyBGR233ToScreen(CARD8 *buf, int x, int y, int width,int height);
+ static void HandleBasicDesktopEvent(Widget w, XtPointer ptr, XEvent *ev,
+ 				    Boolean *cont);
+@@ -55,36 +71,13 @@
+ 
+ 
+ /*
+- * DesktopInitBeforeRealization creates the "desktop" widget and the viewport
+- * which controls it.
++ * CreatePictures makes the picture that we draw from, and a second one for the
++ * decoders if the display has another format than theirs.
+  */
+ 
+-void
+-DesktopInitBeforeRealization()
++static void
++CreatePictures()
+ {
+-  int i;
+-
+-  form = XtVaCreateManagedWidget("form", formWidgetClass, toplevel,
+-				 XtNborderWidth, 0,
+-				 XtNdefaultDistance, 0, NULL);
+-
+-  viewport = XtVaCreateManagedWidget("viewport", viewportWidgetClass, form,
+-				     XtNborderWidth, 0,
+-				     NULL);
+-
+-  desktop = XtVaCreateManagedWidget("desktop", coreWidgetClass, viewport,
+-				    XtNborderWidth, 0,
+-				    NULL);
+-
+-  XtVaSetValues(desktop, XtNwidth, si.framebufferWidth,
+-		XtNheight, si.framebufferHeight, NULL);
+-
+-  XtAddEventHandler(desktop, LeaveWindowMask|ExposureMask,
+-		    True, HandleBasicDesktopEvent, NULL);
+-
+-  for (i = 0; i < 256; i++)
+-    modifierPressed[i] = False;
+-
+   image = shown = NULL;
+ 
+ #ifdef MITSHM
+@@ -129,6 +122,77 @@
+ 
+ 
+ /*
++ * ResizeDesktop follows the server to another size. The server sends the whole
++ * picture afterwards.
++ */
++
++void
++ResizeDesktop(int width, int height)
++{
++  if (convertPixels)
++    free(image->data);
++#ifdef MITSHM
++  if (appData.useShm)
++    DestroyShmImage(shown);
++  else
++#endif
++    XDestroyImage(shown);
++  nDirty = 0;
++  dirtyArea = 0;
++  nCopies = 0;
++  XSubtractRegion(stale, stale, stale);
++  XSubtractRegion(damaged, damaged, damaged);
++  si.framebufferWidth = width;
++  si.framebufferHeight = height;
++  CreatePictures();
++  /* The window around ours resizes us once it has read this. */
++  ReportSize();
++  SendFirstPointer();
++}
++
++
++/*
++ * DesktopInitBeforeRealization creates the "desktop" widget and the viewport
++ * which controls it.
++ */
++
++void
++DesktopInitBeforeRealization()
++{
++  int i;
++
++#ifdef BTTF_CLIENT		/* the window around ours scrolls */
++  form = viewport = toplevel;
++#else
++  form = XtVaCreateManagedWidget("form", formWidgetClass, toplevel,
++				 XtNborderWidth, 0,
++				 XtNdefaultDistance, 0, NULL);
++
++  viewport = XtVaCreateManagedWidget("viewport", viewportWidgetClass, form,
++				     XtNborderWidth, 0,
++				     NULL);
++#endif
++
++  desktop = XtVaCreateManagedWidget("desktop", coreWidgetClass, viewport,
++				    XtNborderWidth, 0,
++				    NULL);
++
++  XtVaSetValues(desktop, XtNwidth, si.framebufferWidth,
++		XtNheight, si.framebufferHeight, NULL);
++
++  XtAddEventHandler(desktop, LeaveWindowMask|ExposureMask,
++		    True, HandleBasicDesktopEvent, NULL);
++
++  for (i = 0; i < 256; i++)
++    modifierPressed[i] = False;
++
++  stale = XCreateRegion();
++  damaged = XCreateRegion();
++  CreatePictures();
++}
++
++
++/*
+  * DesktopInitAfterRealization does things which require the X windows to
+  * exist.  It creates some GCs and sets the dot cursor.
+  */
+@@ -180,22 +244,7 @@
+ 
+   case Expose:
+   case GraphicsExpose:
+-    /* sometimes due to scrollbars being added/removed we get an expose outside
+-       the actual desktop area.  Make sure we don't pass it on to the RFB
+-       server. */
+-
+-    if (ev->xexpose.x + ev->xexpose.width > si.framebufferWidth) {
+-      ev->xexpose.width = si.framebufferWidth - ev->xexpose.x;
+-      if (ev->xexpose.width <= 0) break;
+-    }
+-
+-    if (ev->xexpose.y + ev->xexpose.height > si.framebufferHeight) {
+-      ev->xexpose.height = si.framebufferHeight - ev->xexpose.y;
+-      if (ev->xexpose.height <= 0) break;
+-    }
+-
+-    SendFramebufferUpdateRequest(ev->xexpose.x, ev->xexpose.y,
+-				 ev->xexpose.width, ev->xexpose.height, False);
++    Damage(ev->xexpose.x, ev->xexpose.y, ev->xexpose.width, ev->xexpose.height);
+     break;
+ 
+   case LeaveNotify:
+@@ -205,6 +254,9 @@
+ 	modifierPressed[i] = False;
+       }
+     }
++    /* Not while a button is down: that is a drag. NotifyGrab isn't the pointer leaving. */
++    if (!(ev->xcrossing.state & 0x1f00) && ev->xcrossing.mode != NotifyGrab)
++      ParkPointer();
+     break;
+   }
+ }
+@@ -440,7 +492,16 @@
+ }
+ 
+ 
+-/* Tell the server where our pointer is, or the far corner if it's elsewhere. */
++/* Our pointer is elsewhere, so take the browser's off the page, or it keeps hovering
++   there. server/announce-title keeps a pixel in this corner that isn't the browser's. */
++static void
++ParkPointer()
++{
++  if (!appData.viewOnly)
++    SendPointerEvent(si.framebufferWidth - 1, 0, 0);
++}
++
++/* Tell the server where our pointer is, or park it if it's elsewhere. */
+ void
+ SendFirstPointer()
+ {
+@@ -451,20 +512,85 @@
+   if (appData.viewOnly) return;
+   if (!XQueryPointer(dpy, desktopWin, &w, &w, &rx, &ry, &x, &y, &mask) || x < 0 || y < 0 ||
+       x >= si.framebufferWidth || y >= si.framebufferHeight) {
+-    x = si.framebufferWidth - 1;
+-    y = si.framebufferHeight - 1;
++    ParkPointer();
++    return;
+   }
+   SendPointerEvent(x, y, 0);
+ }
+ 
++/* A part of the window lost its picture. Ask for it again, and remember it until it has come. */
++static void
++Damage(int x, int y, int width, int height)
++{
++  XRectangle r;
++
++  if (x + width > si.framebufferWidth) width = si.framebufferWidth - x;
++  if (y + height > si.framebufferHeight) height = si.framebufferHeight - y;
++  if (width <= 0 || height <= 0) return;
++  r.x = x; r.y = y; r.width = width; r.height = height;
++  XUnionRectWithRegion(&r, damaged, damaged);
++  SendFramebufferUpdateRequest(x, y, width, height, False);
++}
++
++static Bool
++IsExposure(Display *d, XEvent *ev, XPointer arg)
++{
++  return (ev->type == Expose || ev->type == GraphicsExpose || ev->type == NoExpose)
++    && ev->xany.window == desktopWin;
++}
++
++/*
++ * Move a part of the picture on the screen. X says at once which parts of the source were
++ * covered by other windows. What was lost before moves along, or it would stay on the screen
++ * when the server sends the part that we asked for.
++ */
++
++static void
++CopyNow(int sx, int sy, int x, int y, int width, int height)
++{
++  Region from = XCreateRegion(), to = XCreateRegion();
++  XRectangle r, box;
++  XEvent ev;
++
++  XCopyArea(dpy, desktopWin, desktopWin, gc, sx, sy, width, height, x, y);
++  r.width = width; r.height = height;
++  r.x = sx; r.y = sy;
++  XUnionRectWithRegion(&r, from, from);
++  r.x = x; r.y = y;
++  XUnionRectWithRegion(&r, to, to);
++  XUnionRegion(stale, to, stale);
++
++  /* What comes before the answer to our copy happened before it. */
++  for (;;) {
++    XIfEvent(dpy, &ev, IsExposure, NULL);
++    if (ev.type != Expose) break;
++    Damage(ev.xexpose.x, ev.xexpose.y, ev.xexpose.width, ev.xexpose.height);
++  }
++  XIntersectRegion(from, damaged, from);
++  XOffsetRegion(from, x - sx, y - sy);
++  XSubtractRegion(damaged, to, damaged);
++  XClipBox(from, &box);
++  XUnionRegion(damaged, from, damaged);
++  if (!XEmptyRegion(from))
++    SendFramebufferUpdateRequest(box.x, box.y, box.width, box.height, False);
++  while (ev.type != NoExpose) {
++    if (ev.type == Expose)
++      Damage(ev.xexpose.x, ev.xexpose.y, ev.xexpose.width, ev.xexpose.height);
++    else {
++      Damage(ev.xgraphicsexpose.x, ev.xgraphicsexpose.y,
++	     ev.xgraphicsexpose.width, ev.xgraphicsexpose.height);
++      if (ev.xgraphicsexpose.count == 0) break;
++    }
++    XIfEvent(dpy, &ev, IsExposure, NULL);
++  }
++  XDestroyRegion(from);
++  XDestroyRegion(to);
++}
++
+ /* Whole updates at once: decoders write to the window image and only note what
+    changed; EndUpdate() draws it when the update is complete, so half-finished
+    updates never show. Needs 32-bit pixels, and -x11cursor or -nocursorshape, as the
+    viewer's own cursor is drawn straight on the window. */
+-#define MAX_DIRTY 4096
+-static XRectangle dirty[MAX_DIRTY];
+-static int nDirty = 0;
+-static long dirtyArea = 0;
+ 
+ static void
+ PutNow(int x, int y, int width, int height)
+@@ -484,6 +610,10 @@
+ {
+   int i, x1 = 65535, y1 = 65535, x2 = 0, y2 = 0;
+ 
++  for (i = 0; i < nCopies; i++)
++    CopyNow(copies[i].sx, copies[i].sy, copies[i].x, copies[i].y,
++	    copies[i].width, copies[i].height);
++  nCopies = 0;
+   if (nDirty == 0) return;
+   for (i = 0; i < nDirty; i++) {
+     XRectangle *r = &dirty[i];
+@@ -492,7 +622,16 @@
+     if (r->x + r->width > x2) x2 = r->x + r->width;
+     if (r->y + r->height > y2) y2 = r->y + r->height;
+   }
+-  if ((long)(x2 - x1) * (y2 - y1) <= dirtyArea * 2) {
++  if (!XEmptyRegion(stale) || !XEmptyRegion(damaged)) {
++    Region drawn = XCreateRegion();
++    for (i = 0; i < nDirty; i++)
++      XUnionRectWithRegion(&dirty[i], drawn, drawn);
++    XSubtractRegion(stale, drawn, stale);
++    XSubtractRegion(damaged, drawn, damaged);
++    XDestroyRegion(drawn);
++  }
++  if ((long)(x2 - x1) * (y2 - y1) <= dirtyArea * 2
++      && XRectInRegion(stale, x1, y1, x2 - x1, y2 - y1) == RectangleOut) {
+     PutNow(x1, y1, x2 - x1, y2 - y1);
+   } else {
+     for (i = 0; i < nDirty; i++)
+@@ -533,14 +672,21 @@
+   PutImageRect(x, y, width, height);
+ }
+ 
++/*
++ * Let X move a part of the picture: on an O2 that takes a fifth of the time that moving it in
++ * memory does. The window image then no longer has what the window shows there. That is "stale",
++ * and never drawn.
++ * With few colours, the dots move with the page and new parts may not quite meet them, until the
++ * server's exact picture comes when the page stops.
++ */
++
+ void
+ CopyImageRect(int sx, int sy, int x, int y, int width, int height)
+ {
+-  int j, k, bpl = image->bytes_per_line;
+-  for (j = 0; j < height; j++) {
+-    k = sy < y ? height - 1 - j : j;
+-    memmove(image->data + (y + k) * bpl + x * 4,
+-	    image->data + (sy + k) * bpl + sx * 4, width * 4);
+-  }
+-  PutImageRect(x, y, width, height);
++  if (width <= 0 || height <= 0) return;
++  if (nDirty > 0 || nCopies == MAX_COPIES) EndUpdate();
++  copies[nCopies].sx = sx; copies[nCopies].sy = sy;
++  copies[nCopies].x = x; copies[nCopies].y = y;
++  copies[nCopies].width = width; copies[nCopies].height = height;
++  nCopies++;
+ }
+diff --color -ru a/vncviewer/fullscreen.c b/vncviewer/fullscreen.c
+--- a/vncviewer/fullscreen.c
++++ b/vncviewer/fullscreen.c
+@@ -278,6 +278,7 @@
+ void
+ ToggleFullScreen(Widget w, XEvent *ev, String *params, Cardinal *num_params)
+ {
++  if (appData.into) return;	/* not inside another window */
+   if (appData.fullScreen) {
+     FullScreenOff();
+   } else {
+diff --color -ru a/vncviewer/misc.c b/vncviewer/misc.c
+--- a/vncviewer/misc.c
++++ b/vncviewer/misc.c
+@@ -75,8 +75,23 @@
+   dpyWidth = WidthOfScreen(DefaultScreenOfDisplay(dpy));
+   dpyHeight = HeightOfScreen(DefaultScreenOfDisplay(dpy));
+ 
+-  if (appData.fullScreen) {
++  if (appData.into) {
++    /* Start unmapped, so that the window manager never sees this window. */
++    Window root, into = strtoul(appData.into, NULL, 0);
++    int x, y;
++    unsigned int w, h, border, depth;
++    char *size = XtMalloc(64);
+ 
++    appData.fullScreen = False;
++    if (!XGetGeometry(dpy, into, &root, &x, &y, &w, &h, &border, &depth))
++      exit(1);
++    sprintf(size, "%ux%u+0+0", w, h);
++    XtVaSetValues(toplevel, XtNmappedWhenManaged, False, XtNwaitForWm, False,
++		  XtNgeometry, size,
++		  XtNmaxWidth, 32767, XtNmaxHeight, 32767, NULL);
++
++  } else if (appData.fullScreen) {
++
+     /* full screen - set position to 0,0, but defer size calculation until
+        widgets are realized */
+ 
+@@ -150,9 +165,18 @@
+  * window manager we accept the "delete window" message.
+  */
+ 
++static void HandleWish(Widget w, XtPointer ptr, XEvent *ev, Boolean *cont);
++
+ void
+ ToplevelInitAfterRealization()
+ {
++  if (appData.into) {
++    XtAddEventHandler(toplevel, PropertyChangeMask, False, HandleWish, NULL);
++    XtSetKeyboardFocus(toplevel, desktop);	/* keys come to the outer window */
++    ReportStatus();
++    XReparentWindow(dpy, XtWindow(toplevel), strtoul(appData.into, NULL, 0), 0, 0);
++    XMapWindow(dpy, XtWindow(toplevel));
++  }
+   if (appData.fullScreen) {
+     FullScreenOn();
+   }
+@@ -161,6 +185,129 @@
+   XSetWMProtocols(dpy, XtWindow(toplevel), &wmDeleteWindow, 1);
+   XtOverrideTranslations
+       (toplevel, XtParseTranslationTable ("<Message>WM_PROTOCOLS: Quit()"));
++}
++
++
++/*
++ * The server puts its memory use in front of the page's title: percent, and how
++ * many programs were stopped for lack of it (server/announce-title). Pass that on
++ * in _BTTF_MEMORY. The first comes before there is a window to put it on.
++ */
++
++void
++ReportMemory(char *text)
++{
++  static char kept[24];
++
++  if (text) {
++    strncpy(kept, text, sizeof(kept) - 1);
++    if (!toplevel || !XtIsRealized(toplevel)) return;
++  }
++  if (appData.into && kept[0])
++    XChangeProperty(dpy, XtWindow(toplevel), XInternAtom(dpy, "_BTTF_MEMORY", False), XA_STRING, 8,
++		    PropModeReplace, (unsigned char *)kept, strlen(kept));
++}
++
++
++/*
++ * ReportStatus tells the program around us, about once a second while updates
++ * arrive, what its status bar shows. The property holds the picture's width and
++ * height, the display's depth, then for the last period: its milliseconds,
++ * updates, bytes received and JPEG rectangles. When nothing changes on the
++ * screen, nothing is sent.
++ */
++
++int jpegRects = 0;
++
++void
++ReportStatus(void)
++{
++  extern unsigned long rfbBytes;
++  static Atom status = None;
++  static unsigned long seen, bytes;
++  static struct timeval start, last;
++  static int updates;
++  struct timeval now;
++  unsigned long more;
++  long ms, rest;
++  char text[120];
++
++  if (!appData.into) return;
++  more = rfbBytes >= seen ? rfbBytes - seen : rfbBytes;	/* bench.h may clear it */
++  seen = rfbBytes;
++  gettimeofday(&now, NULL);
++#define SINCE(t) ((now.tv_sec - (t).tv_sec) * 1000 + (now.tv_usec - (t).tv_usec) / 1000)
++  if (status == None) {			/* no picture yet: only its size */
++    status = XInternAtom(dpy, "_BTTF_STATUS", False);
++    ReportMemory(NULL);
++    ms = 1000;
++  } else {
++    updates++;
++    bytes += more;
++    ms = SINCE(start);
++    rest = SINCE(last);
++    last = now;
++    if (rest > 1000) {			/* the first update after a rest */
++      start = now;
++      updates = 1;
++      bytes = more;
++      return;
++    }
++    if (ms < 1000) return;
++  }
++  sprintf(text, "%d %d %d %ld %d %lu %d", si.framebufferWidth, si.framebufferHeight,
++	  visdepth, ms, updates, bytes, jpegRects);
++  XChangeProperty(dpy, XtWindow(toplevel), status, XA_STRING, 8, PropModeReplace,
++		  (unsigned char *)text, strlen(text));
++  start = last = now;
++  updates = jpegRects = 0;
++  bytes = 0;
++}
++
++
++/*
++ * The program around us and we agree on the picture's size with two properties
++ * on our window, both "WIDTH HEIGHT". ReportSize sets _BTTF_SIZE, the size that
++ * the picture has. It is only there if the server can change it. HandleWish
++ * reads _BTTF_WISH, the size that the program would like.
++ */
++
++void
++ReportSize(void)
++{
++  static char last[40];
++  char text[40];
++
++  if (!appData.into) return;
++  sprintf(text, "%d %d", si.framebufferWidth, si.framebufferHeight);
++  if (!strcmp(text, last)) return;
++  strcpy(last, text);
++  XChangeProperty(dpy, XtWindow(toplevel), XInternAtom(dpy, "_BTTF_SIZE", False), XA_STRING, 8,
++		  PropModeReplace, (unsigned char *)text, strlen(text));
++}
++
++static void
++HandleWish(Widget w, XtPointer ptr, XEvent *ev, Boolean *cont)
++{
++  unsigned char *data = NULL;
++  unsigned long n, left;
++  int format, width, height;
++  Atom type, wish = XInternAtom(dpy, "_BTTF_WISH", False);
++
++  /* The mouse or the keyboard came to the program's window. */
++  if (ev->type == PropertyNotify &&
++      ev->xproperty.atom == XInternAtom(dpy, "_BTTF_ENTER", False)) {
++    CheckSelections();
++    return;
++  }
++  if (ev->type != PropertyNotify || ev->xproperty.atom != wish ||
++      XGetWindowProperty(dpy, XtWindow(toplevel), wish, 0, 10, False, XA_STRING, &type,
++			 &format, &n, &left, &data) != Success || !data)
++    return;
++  if (format == 8 && sscanf((char *)data, "%d %d", &width, &height) == 2 &&
++      (width != si.framebufferWidth || height != si.framebufferHeight))
++    SendDesktopSize(width, height);
++  XFree(data);
+ }
+ 
+ 
+diff --color -ru a/vncviewer/popup.c b/vncviewer/popup.c
+--- a/vncviewer/popup.c
++++ b/vncviewer/popup.c
+@@ -71,6 +71,7 @@
+   }
+ 
+   for (i = 1; i <= appData.popupButtonCount; i++) {
++    if (i == 3 && appData.into) continue;	/* no full screen inside a window */
+     sprintf(buttonName, "button%d", i);
+     XtVaGetSubresources(buttonForm, (XtPointer)&buttonType, buttonName,
+ 			"Button", resources, 1, NULL);
+diff --color -ru a/vncviewer/rfbproto.c b/vncviewer/rfbproto.c
+--- a/vncviewer/rfbproto.c
++++ b/vncviewer/rfbproto.c
+@@ -33,6 +33,8 @@
+ #include "bench.h"
+ 
+ #define rfbEncodingDesktopName 0xFFFFFECD
++#define rfbEncodingExtendedDesktopSize 0xFFFFFECC
++#define rfbSetDesktopSize 251
+ 
+ static void InitCapabilities(void);
+ static Bool SetupTunneling(void);
+@@ -352,6 +354,12 @@
+   if (!ReadFromRFBServer(desktopName, si.nameLength)) return False;
+ 
+   desktopName[si.nameLength] = 0;
++  if (desktopName[0] == 1 && strchr(desktopName, 2)) {
++    char *title = strchr(desktopName, 2);
++    *title = 0;
++    ReportMemory(desktopName + 1);
++    desktopName = title + 1;		/* never freed */
++  }
+ 
+   fprintf(stderr,"Desktop name \"%s\"\n",desktopName);
+ 
+@@ -851,6 +859,10 @@
+   if (se->nEncodings < MAX_ENCODINGS)
+     encs[se->nEncodings++] = Swap32IfLE(rfbEncodingDesktopName);
+ 
++  /* Only the window of bttf can follow another size. */
++  if (appData.into && se->nEncodings < MAX_ENCODINGS)
++    encs[se->nEncodings++] = Swap32IfLE(rfbEncodingExtendedDesktopSize);
++
+   for (i = 0; i < se->nEncodings; i++) {
+     CARD32 encoding = Swap32IfLE(encs[i]);
+     if (!WasAsked(encoding) && nAsked < sizeof(asked) / sizeof(asked[0]))
+@@ -868,6 +880,72 @@
+ 
+ 
+ /*
++ * The size of the server's screen. HandleDesktopSize reads it from an update,
++ * and SendDesktopSize asks for another one. The server answers with the size
++ * that it has then, also if it refuses.
++ */
++
++static CARD32 screenId, screenFlags;	/* as the server sent them */
++
++static Bool
++HandleDesktopSize(int reason, int status, int width, int height)
++{
++  CARD8 screens[4];
++  struct { CARD32 id; CARD16 x, y, w, h; CARD32 flags; } screen;
++  int i;
++
++  if (!ReadFromRFBServer((char *)screens, sizeof(screens)))
++    return False;
++  for (i = 0; i < screens[0]; i++) {
++    if (!ReadFromRFBServer((char *)&screen, sizeof(screen)))
++      return False;
++    if (i == 0) {
++      screenId = screen.id;
++      screenFlags = screen.flags;
++    }
++  }
++  if (reason == 1 && status != 0) {
++    fprintf(stderr, "The server refused another size: %d\n", status);
++    ReportSize();
++    return True;
++  }
++  if (width < 1 || width > MAX_SCREEN || height < 1 || height > MAX_SCREEN) {
++    fprintf(stderr, "Bad screen size: %dx%d\n", width, height);
++    return False;
++  }
++  if (width != si.framebufferWidth || height != si.framebufferHeight)
++    ResizeDesktop(width, height);
++  else
++    ReportSize();
++  return True;
++}
++
++Bool
++SendDesktopSize(int width, int height)
++{
++  struct {
++    CARD8 type, pad1;
++    CARD16 width, height;
++    CARD8 screens, pad2;
++    CARD32 id;
++    CARD16 x, y, w, h;
++    CARD32 flags;
++  } msg;
++
++  if (width < 1 || width > MAX_SCREEN || height < 1 || height > MAX_SCREEN)
++    return True;
++  memset(&msg, 0, sizeof(msg));
++  msg.type = rfbSetDesktopSize;
++  msg.width = msg.w = Swap16IfLE(width);
++  msg.height = msg.h = Swap16IfLE(height);
++  msg.screens = 1;
++  msg.id = screenId;
++  msg.flags = screenFlags;
++  return WriteExact(rfbsock, (char *)&msg, sizeof(msg));
++}
++
++
++/*
+  * SendIncrementalFramebufferUpdateRequest.
+  */
+ 
+@@ -971,7 +1049,8 @@
+ {
+   CARD32 length, i, n = 0;
+   unsigned char c, prev = 0;
+-  char name[256];
++  char name[256], text[24];
++  int inside = 0, m = 0;		/* the figures in front of the title */
+ 
+   if (!ReadFromRFBServer((char *)&length, 4))
+     return False;
+@@ -984,6 +1063,19 @@
+   for (i = 0; i < length; i++) {
+     if (!ReadFromRFBServer((char *)&c, 1))
+       return False;
++    if (i == 0 && c == 1) {
++      inside = 1;
++      continue;
++    }
++    if (inside) {
++      if (c == 2) {
++	inside = 0;
++	text[m] = '\0';
++	ReportMemory(text);
++      } else if (m < (int)sizeof(text) - 1)
++	text[m++] = c;
++      continue;
++    }
+     if (n < sizeof(name) - 1) {
+       if (c >= 0x20 && c < 0x7F)
+ 	name[n++] = c;
+@@ -1091,6 +1183,12 @@
+ 	continue;
+       }
+ 
++      if (rect.encoding == rfbEncodingExtendedDesktopSize) {
++	if (!HandleDesktopSize(rect.r.x, rect.r.y, rect.r.w, rect.r.h))
++	  return False;
++	continue;
++      }
++
+       if (rect.encoding == rfbEncodingPointerPos) {
+ 	if (!HandleCursorPos(rect.r.x, rect.r.y)) {
+ 	  return False;
+@@ -1294,6 +1392,7 @@
+ #endif
+ 
+     BenchUpdate();
++    ReportStatus();
+     if (!SendIncrementalFramebufferUpdateRequest())
+       return False;
+ 
+@@ -1348,6 +1447,8 @@
+     serverCutText[msg.sct.length] = 0;
+ 
+     newServerCutText = True;
++    /* Our server says so if the text is only selected. */
++    TextFromServer(serverCutText, msg.sct.pad1 == 1);
+ 
+     break;
+   }
+diff --color -ru a/vncviewer/selection.c b/vncviewer/selection.c
+--- a/vncviewer/selection.c
++++ b/vncviewer/selection.c
+@@ -18,321 +18,287 @@
+  */
+ 
+ /*
+- * selection.c - functions to deal with the selection and cut buffer.
++ * selection.c - copying and pasting between the server and this display.
++ * Rewritten for BTTF.
++ *
++ * X has two places for copied text: PRIMARY has what is selected, for the middle
++ * button, and CLIPBOARD has what Edit > Copy took. The server says which one its
++ * text is for. We offer it at once, not when the mouse leaves, because the text
++ * can come later than that. Each place has a copy of its own, so that sending
++ * text to the server doesn't empty what we offer.
++ *
++ * The other way, CheckSelections looks for text that is new here when the mouse
++ * or the keyboard comes to the window, and sends the newest. The server puts
++ * that in both of its places.
+  */
+ 
+ #include <vncviewer.h>
+ 
+-static void GetInitialSelectionTimeCallback(Widget w, XtPointer clientData,
+-					    Atom* selection, Atom* type,
+-					    XtPointer value,
+-					    unsigned long* length,
+-					    int* format);
+-static void GetSelectionCallback(Widget w, XtPointer clientData,
+-				 Atom* selection, Atom* type, XtPointer value,
+-				 unsigned long* length, int* format);
+-static void GetSelectionTimeCallback(Widget w, XtPointer clientData,
+-				     Atom* selection, Atom* type,
+-				     XtPointer value, unsigned long* length,
+-				     int* format);
+-static void SendCutBuffer();
+-static void CutBufferChange(Widget w, XtPointer ptr, XEvent *ev,
+-			    Boolean *cont);
+-static Boolean ConvertSelection(Widget w, Atom* selection, Atom* target,
+-				Atom* type, XtPointer* value,
+-				unsigned long* length, int* format);
+-static void LoseSelection(Widget w, Atom *selection);
++#define PLACES 2
++static struct {
++  Atom name;			/* PRIMARY, then CLIPBOARD */
++  char *ours;			/* the server's text, which we offer */
++  Bool waiting;			/* to become the owner */
++  Bool own;
++  Time time;			/* when its owner took it, as far as we have looked */
++  char *seen;			/* its text, if the owner doesn't tell the time */
++  Bool isNew;
++} place[PLACES];
+ 
+-static Bool iAmSelectionOwner = False;
+-static Time prevSelectionTime = 0L;
+-static Time cutBufferTime = 0L;
++static Time cutBufferTime = 0L, cutBufferSent = 0L;
++static Bool checking = False, checkAgain = False;
++static Atom stamp;
+ 
+-#define TIME_LATER(a, b) ((a) != 0 && ((b) == 0 || (INT32)((a) - (b)) > 0))
++#define TIME_LATER(a, b) ((INT32)((a) - (b)) > 0)
+ 
++static void Look(int i);
+ 
+-/*
+- * InitialiseSelection() must be called after realizing widgets (because
+- * otherwise XtGetSelectionValue() fails).  We register events on the root
+- * window to appear as if on the toplevel window, and catch cut buffer
+- * PropertyNotify events.  Then we try to get the timestamp of any existing
+- * selection by calling XtGetSelectionValue() with target "TIMESTAMP".  In the
+- * normal case we won't send this selection to the VNC server, but we need to
+- * know its timestamp so that we can tell when a new selection has been made.
+- * GetInitialSelectionTimeCallback() will be invoked when the timestamp is
+- * available.
+- */
+ 
+-void
+-InitialiseSelection()
++static void
++CutBufferChange(Widget w, XtPointer ptr, XEvent *ev, Boolean *cont)
+ {
+-#if XtSpecificationRelease >= 6
+-  XtRegisterDrawable(dpy, DefaultRootWindow(dpy), toplevel);
+-#else
+-  _XtRegisterWindow(DefaultRootWindow(dpy), toplevel);
+-#endif
+-  XSelectInput(dpy, DefaultRootWindow(dpy), PropertyChangeMask);
+-
+-  XtAddRawEventHandler(toplevel, PropertyChangeMask, False, CutBufferChange,
+-		       NULL);
+-
+-  XtGetSelectionValue(toplevel, XA_PRIMARY,
+-		      XInternAtom(dpy, "TIMESTAMP", False),
+-		      GetInitialSelectionTimeCallback, NULL, CurrentTime);
++  if (ev->type == PropertyNotify && ev->xproperty.atom == XA_CUT_BUFFER0 &&
++      ev->xproperty.state == PropertyNewValue)
++    cutBufferTime = ev->xproperty.time;
+ }
+ 
+ 
+ /*
+- * GetInitialSelectionTimeCallback() is invoked when the selection owner has
+- * told us the timestamp of the initial selection.  We just set
+- * prevSelectionTime to the value returned, or the special value 0 (the same as
+- * CurrentTime) if there is no selection.
++ * What we offer.
+  */
+ 
+-static void
+-GetInitialSelectionTimeCallback(Widget w, XtPointer clientData,
+-				Atom* selection, Atom* type, XtPointer value,
+-				unsigned long* length, int* format)
++static Boolean
++ConvertSelection(Widget w, Atom *selection, Atom *target, Atom *type,
++		 XtPointer *value, unsigned long *length, int *format)
+ {
+-  if (value && *format == 32 && *length == 1)
+-    prevSelectionTime = *(CARD32 *)value;
+-  else
+-    prevSelectionTime = 0L;
++  int i = *selection == place[0].name ? 0 : 1;
++  Atom *targets, *std;
++  unsigned long n;
+ 
+-  if (value)
+-    XtFree(value);
++  if (*target == XA_STRING && place[i].ours) {
++    *type = XA_STRING;
++    *length = strlen(place[i].ours);
++    *value = (XtPointer)XtMalloc(*length + 1);
++    memcpy((char *)*value, place[i].ours, *length);
++    *format = 8;
++    return True;
++  }
++  if (!XmuConvertStandardSelection(w, CurrentTime, selection, target, type,
++				   (XPointer *)value, length, format))
++    return False;
++  if (*target == XInternAtom(dpy, "TARGETS", False)) {	/* add STRING to them */
++    std = (Atom *)*value;
++    n = *length;
++    targets = (Atom *)XtMalloc(sizeof(Atom) * (n + 1));
++    targets[0] = XA_STRING;
++    memcpy((char *)(targets + 1), (char *)std, sizeof(Atom) * n);
++    XtFree((char *)std);
++    *value = (XtPointer)targets;
++    *length = n + 1;
++    *type = XA_ATOM;
++    *format = 32;
++  }
++  return True;
+ }
+ 
++static void
++LoseSelection(Widget w, Atom *selection)
++{
++  place[*selection == place[0].name ? 0 : 1].own = False;
++}
+ 
+-/*
+- * SelectionToVNC() is an action which is usually invoked when the mouse enters
+- * the viewer window.  With the "always" argument we always transfer the
+- * current selection to the VNC server.  With no argument or the "new" argument
+- * we transfer the selection only if it is "new" i.e. its timestamp is later
+- * than the previously transferred selection.
+- *
+- * In the former case we call XtGetSelectionValue() with target "STRING" to get
+- * the selection.  GetSelectionCallback() will be invoked when the selection is
+- * available.
+- *
+- * In the latter case we call XtGetSelectionValue() with target "TIMESTAMP".
+- * GetSelectionTimeCallback() will be invoked when the timestamp is available.
+- */
++/* Our own change of a property tells us the X server's time, which owning needs. */
++static void
++TakeTime(Widget w, XtPointer ptr, XEvent *ev, Boolean *cont)
++{
++  int i;
+ 
++  if (ev->type != PropertyNotify || ev->xproperty.atom != stamp)
++    return;
++  for (i = 0; i < PLACES; i++)
++    if (place[i].waiting) {
++      place[i].waiting = False;
++      if (XtOwnSelection(desktop, place[i].name, ev->xproperty.time, ConvertSelection,
++			 LoseSelection, NULL))
++	place[i].own = True;
++    }
++}
++
++/* The server has new text: selected, which goes to PRIMARY, or copied, which goes to both. */
+ void
+-SelectionToVNC(Widget w, XEvent *event, String *params, Cardinal *num_params)
++TextFromServer(char *text, Bool onlySelected)
+ {
+-  Bool always = False;
++  int i;
+ 
+-  if (*num_params != 0) {
+-    if (strcmp(params[0],"always") == 0) {
+-      always = True;
+-    } else if (strcmp(params[0],"new") == 0) {
+-      always = False;
+-    } else {
+-      fprintf(stderr,"Invalid params: SelectionToVNC(always|new)\n");
+-      return;
+-    }
++  for (i = 0; i < (onlySelected ? 1 : PLACES); i++) {
++    if (place[i].ours)
++      XtFree(place[i].ours);
++    place[i].ours = XtNewString(text);
++    place[i].waiting = True;
+   }
+-
+-  if (always) {
+-    XtGetSelectionValue(w, XA_PRIMARY, XA_STRING, GetSelectionCallback, NULL,
+-			TimeFromEvent(event));
+-  } else {
+-    XtGetSelectionValue(w, XA_PRIMARY, XInternAtom(dpy, "TIMESTAMP", False),
+-			GetSelectionTimeCallback, NULL, TimeFromEvent(event));
+-  }
++  XStoreBytes(dpy, text, strlen(text));	/* for programs that know only this */
++  XChangeProperty(dpy, XtWindow(desktop), stamp, XA_STRING, 8, PropModeReplace,
++		  (unsigned char *)"", 0);
+ }
+ 
+ 
+ /*
+- * GetSelectionCallback() is invoked when the selection has been retrieved from
+- * the selection owner - we simply send it to the VNC server.  If there is
+- * no PRIMARY selection available, we try sending CUT_BUFFER0 instead.
++ * What others offer. CheckSelections looks at one place after the other, and
++ * then Choose sends the newest text.
+  */
+ 
+ static void
+-GetSelectionCallback(Widget w, XtPointer clientData, Atom* selection,
+-		     Atom* type, XtPointer value, unsigned long* length,
+-		     int* format)
++SendText(Widget w, XtPointer ptr, Atom *selection, Atom *type, XtPointer value,
++	 unsigned long *length, int *format)
+ {
+-  int len = *length;
+-  char *str = (char *)value;
+-
+-  if (str)
+-    SendClientCutText(str, len);
+-  else
+-    SendCutBuffer();
++  if (value && *format == 8 && *length)
++    SendClientCutText((char *)value, *length);
++  if (value)
++    XtFree(value);
+ }
+ 
+-
+-/*
+- * GetSelectionTimeCallback() is invoked when the selection owner has told us
+- * the timestamp of the selection.  If the timestamp is later than that of the
+- * previous selection then we call XtGetSelectionValue() with target "STRING"
+- * to get the selection.  GetSelectionCallback() will be invoked when the
+- * selection is available.  If there is no selection we see if the time
+- * CUT_BUFFER0 was last changed is later than that of the previous selection,
+- * and if so, send it.
+- */
+-
+ static void
+-GetSelectionTimeCallback(Widget w, XtPointer clientData, Atom* selection,
+-			 Atom* type, XtPointer value, unsigned long* length,
+-			 int* format)
++Choose(void)
+ {
+-  if (value && *format == 32 && *length == 1) {
++  int i = -1, len;
++  char *text;
+ 
+-    Time t = *(CARD32 *)value;
+-
+-    if (TIME_LATER(t, prevSelectionTime)) {
+-      prevSelectionTime = t;
+-      XtGetSelectionValue(w, XA_PRIMARY, XA_STRING, GetSelectionCallback, NULL,
+-			  CurrentTime);
++  /* Copied text wins, unless something was surely selected after it. */
++  if (place[1].isNew)
++    i = 1;
++  if (place[0].isNew && (i < 0 || (place[0].time && place[1].time &&
++				   TIME_LATER(place[0].time, place[1].time))))
++    i = 0;
++  if (i >= 0)
++    XtGetSelectionValue(desktop, place[i].name, XA_STRING, SendText, NULL, CurrentTime);
++  else if (cutBufferTime != cutBufferSent && XGetSelectionOwner(dpy, XA_PRIMARY) == None) {
++    if ((text = XFetchBytes(dpy, &len))) {
++      SendClientCutText(text, len);
++      XFree(text);
+     }
++  }
++  cutBufferSent = cutBufferTime;
++  checking = False;
++  if (checkAgain) {
++    checkAgain = False;
++    CheckSelections();
++  }
++}
+ 
+-  } else {
++static void
++GotText(Widget w, XtPointer ptr, Atom *selection, Atom *type, XtPointer value,
++	unsigned long *length, int *format)
++{
++  int i = (int)(long)ptr;
++  char *text;
+ 
+-    if (TIME_LATER(cutBufferTime, prevSelectionTime)) {
+-      prevSelectionTime = cutBufferTime;
+-      SendCutBuffer();
+-    }
++  if (value && *format == 8) {
++    text = XtMalloc(*length + 1);
++    memcpy(text, (char *)value, *length);
++    text[*length] = 0;
++    place[i].isNew = !place[i].seen || strcmp(place[i].seen, text);
++    if (place[i].seen)
++      XtFree(place[i].seen);
++    place[i].seen = text;
+   }
+-
+   if (value)
+     XtFree(value);
++  Look(i + 1);
+ }
+ 
+-
+-/*
+- * SendCutBuffer gets the CUT_BUFFER0 property from the root window and sends
+- * it to the VNC server.
+- */
+-
+ static void
+-SendCutBuffer()
++GotTime(Widget w, XtPointer ptr, Atom *selection, Atom *type, XtPointer value,
++	unsigned long *length, int *format)
+ {
+-  char *str;
+-  int len;
++  int i = (int)(long)ptr;
+ 
+-  str = XFetchBytes(dpy, &len);
+-  if (!str) return;
+-
+-  SendClientCutText(str, len);
+-  XFree(str);
++  if (value && *format == 32 && *length == 1) {
++    Time t = *(unsigned long *)value & 0xffffffff;	/* Xt has a long for each item */
++    place[i].isNew = t != place[i].time;
++    place[i].time = t;
++    XtFree(value);
++    Look(i + 1);
++    return;
++  }
++  if (value)
++    XtFree(value);
++  place[i].time = 0;
++  XtGetSelectionValue(desktop, place[i].name, XA_STRING, GotText, ptr, CurrentTime);
+ }
+ 
+-
+-/*
+- * CutBufferChange - check PropertyNotify events on the root window to see if
+- * the cut buffer has changed.  If so, record its timestamp.
+- */
+-
+ static void
+-CutBufferChange(Widget w, XtPointer ptr, XEvent *ev, Boolean *cont)
++Look(int i)
+ {
+-  if (ev->type != PropertyNotify || ev->xproperty.atom != XA_CUT_BUFFER0)
+-    return;
+-
+-  cutBufferTime = ev->xproperty.time;
++  while (i < PLACES && (place[i].own || place[i].waiting)) {
++    place[i].time = 0;
++    if (place[i].seen)		/* the next owner's text is new, whatever it is */
++      XtFree(place[i].seen);
++    place[i].seen = NULL;
++    i++;
++  }
++  if (i == PLACES)
++    Choose();
++  else
++    XtGetSelectionValue(desktop, place[i].name, XInternAtom(dpy, "TIMESTAMP", False),
++			GotTime, (XtPointer)(long)i, CurrentTime);
+ }
+ 
+-
+-/*
+- * SelectionFromVNC() is an action which is usually invoked when the mouse
+- * leaves the viewer window.  With the "always" argument we always set the
+- * PRIMARY selection and CUT_BUFFER0 to the current value of the VNC server
+- * "cut text".  With no argument or the "new" argument we set the selection
+- * only if it is "new" i.e. there has been new "cut text" since the last time
+- * it was called.
+- */
+-
+ void
+-SelectionFromVNC(Widget w, XEvent *event, String *params, Cardinal *num_params)
++CheckSelections(void)
+ {
+-  Bool always = False;
+-  Time t = TimeFromEvent(event);
+-
+-  if (*num_params != 0) {
+-    if (strcmp(params[0],"always") == 0) {
+-      always = True;
+-    } else if (strcmp(params[0],"new") == 0) {
+-      always = False;
+-    } else {
+-      fprintf(stderr,"Invalid params: SelectionFromVNC(always|new)\n");
+-      return;
+-    }
+-  }
+-
+-  if (t == CurrentTime) {
+-    fprintf(stderr,"Error in translations: SelectionFromVNC() must act on "
+-	    "event with time field\n");
++  if (checking) {		/* an owner is slow to answer */
++    checkAgain = True;
+     return;
+   }
++  checking = True;
++  place[0].isNew = place[1].isNew = False;
++  Look(0);
++}
+ 
+-  if (!serverCutText || (!always && !newServerCutText))
+-    return;
+ 
+-  newServerCutText = False;
++/*
++ * After the widgets have windows.
++ */
+ 
+-  XStoreBytes(dpy, serverCutText, strlen(serverCutText));
+-  if (XtOwnSelection(desktop, XA_PRIMARY, t, ConvertSelection, LoseSelection,
+-		     NULL)) {
+-    iAmSelectionOwner = True;
+-  }
++void
++InitialiseSelection()
++{
++  place[0].name = XA_PRIMARY;
++  place[1].name = XInternAtom(dpy, "CLIPBOARD", False);
++  stamp = XInternAtom(dpy, "_BTTF_TIME", False);
++#if XtSpecificationRelease >= 6
++  XtRegisterDrawable(dpy, DefaultRootWindow(dpy), toplevel);
++#else
++  _XtRegisterWindow(DefaultRootWindow(dpy), toplevel);
++#endif
++  XSelectInput(dpy, DefaultRootWindow(dpy), PropertyChangeMask);
++  XtAddRawEventHandler(toplevel, PropertyChangeMask, False, CutBufferChange, NULL);
++  XtAddEventHandler(desktop, PropertyChangeMask, False, TakeTime, NULL);
+ }
+ 
+ 
+ /*
+- * ConvertSelection is called when another X client requests the selection.
+- * Simply send the "server cut text" for a STRING target, or do a standard
+- * conversion for anything else. 
++ * The actions, for the mouse coming and going and for the popup.
+  */
+ 
+-static Boolean
+-ConvertSelection(Widget w, Atom* selection, Atom* target, Atom* type,
+-		 XtPointer* value, unsigned long* length, int* format)
++void
++SelectionToVNC(Widget w, XEvent *event, String *params, Cardinal *num_params)
+ {
++  int i;
+ 
+-  if (*target == XA_STRING && serverCutText != NULL) {
+-    *type = XA_STRING;
+-    *length = strlen(serverCutText);
+-    *value = (XtPointer)XtMalloc(*length);
+-    memcpy((char*)*value, serverCutText, *length);
+-    *format = 8;
+-    return True;
+-  }
+-
+-  if (XmuConvertStandardSelection(w, CurrentTime, selection, target, type,
+-				  (XPointer*)value, length, format)) {
+-    if (*target == XInternAtom(dpy, "TARGETS", False)) {
+-      /* add STRING to list of standard targets */
+-      Atom* targetP;
+-      Atom* std_targets = (Atom*)*value;
+-      unsigned long std_length = *length;
+-
+-      *length = std_length + 1;
+-      *value = (XtPointer)XtMalloc(sizeof(Atom)*(*length));
+-      targetP = *(Atom**)value;
+-      *targetP++ = XA_STRING;
+-      memmove((char*)targetP, (char*)std_targets, sizeof(Atom)*std_length);
+-      XtFree((char*)std_targets);
+-      *type = XA_ATOM;
+-      *format = 32;
+-      return True;
++  if (*num_params && !strcmp(params[0], "always"))
++    for (i = 0; i < PLACES; i++) {
++      place[i].time = 0;
++      if (place[i].seen)
++	XtFree(place[i].seen);
++      place[i].seen = NULL;
+     }
+-
+-    return True;
+-  }
+-  return False;
++  CheckSelections();
+ }
+ 
+-
+-/*
+- * LoseSelection is called when we've lost ownership of the selection.
+- */
+-
+-static void
+-LoseSelection(Widget w, Atom *selection)
++void
++SelectionFromVNC(Widget w, XEvent *event, String *params, Cardinal *num_params)
+ {
+-  iAmSelectionOwner = False;
++  if (*num_params && !strcmp(params[0], "always") && serverCutText)
++    TextFromServer(serverCutText, False);
+ }
+diff --color -ru a/vncviewer/shm.c b/vncviewer/shm.c
+--- a/vncviewer/shm.c
++++ b/vncviewer/shm.c
+@@ -41,6 +41,19 @@
+   }
+ }
+ 
++/* Before a picture of another size takes its place. */
++void
++DestroyShmImage(XImage *image)
++{
++  XShmDetach(dpy, &shminfo);
++  XSync(dpy, False);
++  image->data = NULL;
++  XDestroyImage(image);
++  shmdt(shminfo.shmaddr);
++  shmctl(shminfo.shmid, IPC_RMID, 0);
++  needShmCleanup = False;
++}
++
+ static int
+ ShmCreationXErrorHandler(Display *dpy, XErrorEvent *error)
+ {
+diff --color -ru a/vncviewer/tight.c b/vncviewer/tight.c
+--- a/vncviewer/tight.c
++++ b/vncviewer/tight.c
+@@ -551,6 +551,7 @@
+   CARD8 *compressedData;
+   int dx, dy;
+ 
++  jpegRects++;
+   compressedLen = (int)ReadCompactLen();
+   if (compressedLen <= 0) {
+     fprintf(stderr, "Incorrect data received from the server.\n");
+diff --color -ru a/vncviewer/vncviewer.h b/vncviewer/vncviewer.h
+--- a/vncviewer/vncviewer.h
++++ b/vncviewer/vncviewer.h
+@@ -109,6 +109,8 @@
+   Bool useX11Cursor;
+   Bool autoPass;
+ 
++  String into;			/* window of another program to show the picture in */
++
+ } AppData;
+ 
+ extern AppData appData;
+@@ -192,9 +194,14 @@
+ /* misc.c */
+ 
+ extern void SendFirstPointer();
++extern void ResizeDesktop(int width, int height);
+ extern void SleepMs(int ms);
+ extern void ToplevelInitBeforeRealization();
+ extern void ToplevelInitAfterRealization();
++extern void ReportStatus(void);
++extern void ReportMemory(char *text);
++extern void ReportSize(void);
++extern int jpegRects;
+ extern Time TimeFromEvent(XEvent *ev);
+ extern void Pause(Widget w, XEvent *event, String *params,
+ 		  Cardinal *num_params);
+@@ -231,6 +238,7 @@
+ extern Bool SendFramebufferUpdateRequest(int x, int y, int w, int h,
+ 					 Bool incremental);
+ extern Bool SendPointerEvent(int x, int y, int buttonMask);
++extern Bool SendDesktopSize(int width, int height);
+ extern Bool SendKeyEvent(CARD32 key, Bool down);
+ extern Bool SendClientCutText(char *str, int len);
+ extern Bool HandleRFBServerMessage();
+@@ -240,6 +248,8 @@
+ /* selection.c */
+ 
+ extern void InitialiseSelection();
++extern void TextFromServer(char *text, Bool onlySelected);
++extern void CheckSelections(void);
+ extern void SelectionToVNC(Widget w, XEvent *event, String *params,
+ 			   Cardinal *num_params);
+ extern void SelectionFromVNC(Widget w, XEvent *event, String *params,
+@@ -248,6 +258,7 @@
+ /* shm.c */
+ 
+ extern XImage *CreateShmImage();
++extern void DestroyShmImage(XImage *image);
+ extern void ShmCleanup();
+ 
+ /* sockets.c */

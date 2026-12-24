@@ -9,8 +9,7 @@
 #
 # Each version has a VERSION-source image with the source of everything in it, about 2 GB. The
 # licences ask for that for as long as the image can be downloaded: never delete one alone.
-# GitHub makes a new package private. After the first release, make it public in its settings on
-# GitHub, and run the failed jobs again: "download" checks that anybody can get it.
+# A new package was public by itself, as the repository is. "download" checks that anybody can get it.
 name: Image
 on:
   push:
@@ -64,7 +63,7 @@ jobs:
       # Always from nothing, so that it gets today's packages.
       - name: Build
         run: |
-          docker build --pull -t browser docker
+          docker build --pull -t browser server
           docker build -f package/image/Dockerfile --target release -t "$IMAGE:$VERSION-${{ matrix.arch }}" \
             --build-arg IMAGE="$IMAGE" --build-arg VERSION="$VERSION" \
             --label org.opencontainers.image.title="BTTF server" \
@@ -110,8 +109,8 @@ jobs:
           [ -z "$found" ] || { echo "$found"; exit 1; }
       - name: Open the browser from a stand-in for the SGI
         run: |
-          viewer/fetch.sh "$RUNNER_TEMP/viewer"
-          sudo NO_BUILD=1 IMAGE="$IMAGE" tests/launcher-e2e.sh "$RUNNER_TEMP/viewer"
+          client/viewer/fetch.sh "$RUNNER_TEMP/viewer"
+          sudo NO_BUILD=1 IMAGE="$IMAGE" tests/client/launch.sh "$RUNNER_TEMP/viewer"
 
   # The only job that can write to the registry.
   publish:
@@ -144,6 +143,33 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: {path: image.tar.zst, key: "image-${{ github.run_id }}-arm64", fail-on-cache-miss: true}
       - run: zstd -d -q -c image.tar.zst | docker load && rm image.tar.zst
+      - name: Push
+        run: |
+          for part in amd64 arm64; do docker push -q "$IMAGE:$VERSION-$part"; done
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          echo "Published $IMAGE:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The licences ask for the source wherever the image is. It takes long and has little to do with
+  # whether the image works, so nothing waits for it. If it fails, the image is out without its
+  # source: run this job again soon. It needs only the published images. GitHub allows
+  # this for 30 days.
+  source:
+    needs: [plan, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ${{ needs.plan.outputs.image }}
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, ref: "${{ needs.plan.outputs.commit }}"}
+      - name: Log in
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Download the source of everything in the images
         run: |
           mkdir sources
@@ -155,12 +181,10 @@ jobs:
             /scripts/fetch-sources /sources /sources/amd64 /sources/arm64
           docker build -q -f package/image/Dockerfile --target source -t "$IMAGE:$VERSION-source" \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
-      # The source goes first: the licences ask for it wherever the image is.
       - name: Push
         run: |
-          for part in source amd64 arm64; do docker push -q "$IMAGE:$VERSION-$part"; done
-          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
-          echo "Published $IMAGE:$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker push -q "$IMAGE:$VERSION-source"
+          echo "Published $IMAGE:$VERSION-source" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # What a user gets: download it on a new machine, and start it in both ways.
   download:
@@ -194,7 +218,7 @@ jobs:
       - name: Start it from the package, with the script and with Compose
         run: |
           package/make-package.sh "$VERSION" "$RUNNER_TEMP/package"
-          tests/server.sh "$IMAGE" "$RUNNER_TEMP/package"
+          tests/server/script.sh "$IMAGE" "$RUNNER_TEMP/package"
 
   # Last, so that nobody gets an image that failed. One at a time, with the tags of that moment,
   # so that an older release can't replace a newer one.

@@ -1,0 +1,33 @@
+# The server: the browser for your SGI. To start it, and to see the key that the SGI asks for:
+#   docker compose up -d
+#   docker exec bttf-server show-key
+name: bttf-server
+services:
+  browser:
+    image: ghcr.io/littlejackal/bttf-server
+    container_name: bttf-server
+    restart: unless-stopped
+    init: true
+    shm_size: 1g
+    # At this limit, Linux stops a page. Best three quarters of this machine's memory. To change it,
+    # put MEMORY=6g in front, or in .env, as for DOWNLOADS below.
+    mem_limit: ${MEMORY:-3g}
+    memswap_limit: ${MEMORY:-3g}
+    # Only to make and read the key. The container gives up root before it starts the browser.
+    user: root
+    security_opt:
+      - seccomp:./seccomp.json    # Chromium's own sandbox needs it
+      - no-new-privileges:true
+    ports:
+      # Not encrypted: for a home network that you trust, never the internet.
+      # To use one network only, put this machine's address there in front: 192.168.1.20:5901-5902:5901-5902
+      - 5901-5902:5901-5902
+    volumes:
+      - key:/var/lib/bttf-server
+      # Downloads. /tmp is often emptied at a restart. For another folder, start it with
+      # DOWNLOADS=/full/path in front, or in a file called .env beside this one.
+      - ${DOWNLOADS:-/tmp/bttf-downloads}:/home/browser/Downloads
+volumes:
+  key:
+    # bttf-server.sh uses the same one, so the key stays the same if you change over.
+    name: bttf-server-key

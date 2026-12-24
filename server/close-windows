@@ -1,0 +1,14 @@
+#!/usr/bin/python3
+# Ask every window on DISPLAY to close, as the window manager's close button does.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+from Xlib import X, display
+from Xlib.protocol import event
+
+d = display.Display()
+windows = d.screen().root.get_full_property(d.intern_atom("_NET_CLIENT_LIST"), X.AnyPropertyType)
+for w in windows.value if windows else []:
+    w = d.create_resource_object("window", w)
+    data = (32, [d.intern_atom("WM_DELETE_WINDOW"), X.CurrentTime, 0, 0, 0])
+    w.send_event(event.ClientMessage(window=w, client_type=d.intern_atom("WM_PROTOCOLS"), data=data))
+d.sync()

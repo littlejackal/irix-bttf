@@ -38,12 +38,13 @@ The network between them: 100 Mb/s or faster.
 WHICH MACHINES
 --------------
 
-Tested: one SGI, a 700 MHz R16000 with IRIX 6.5.30 and a 24-bit display.
-The client's drawing was also checked there at 8 and 15 bits.
+Tested: two SGIs with IRIX 6.5.30 and 24-bit pictures, a 700 MHz R16000 and
+an O2 with a 200 MHz R5000. The client's drawing was also checked at 8 and
+15 bits.
 
 Expected to work, but never tried:
   - any SGI with an R4000 or newer processor and any release of IRIX 6.5,
-    such as an Indy, Indigo2, O2, Octane or Fuel. The programs use only
+    such as an Indy, Indigo2, Octane or Fuel. The programs use only
     system libraries that every 6.5 has, and nothing we know of that came
     with a later 6.5 release.
   - any display from 8 to 24 bits deep.
@@ -57,7 +58,7 @@ Uncertain:
 Will not work: an R2000 or R3000 processor, or anything older than
 IRIX 5.3.
 
-Your report helps most if your machine is not the tested one.
+Your report helps most if your machine is not one of the tested ones.
 
 
 STEP 1: START THE SERVER ON THE PC OR MAC
@@ -96,13 +97,13 @@ Log in to the desktop as yourself, not as root, and open a shell.
 
  3. Start it. This is the only program there is:
 
-        ./bttf-client
+        ./bttf
 
     The first time, it opens the settings. Type the address and the key
-    from step 1, each in its field, and press Enter after each. To see the
-    key while you type it, turn on Show next to it. Then close the window.
-    This is saved in the file .bttf-client in your home folder, which only
-    you can read.
+    from step 1, each in its field. To see the key while you type it, turn
+    on Show next to it. Click Apply, which saves them, and then close the
+    window. They are in the file .bttf-client in your home folder, which
+    only you can read.
 
  4. Next, it warns that the network is not encrypted. Choose Continue if you
     accept that. The browser can take half a minute to open.
@@ -112,16 +113,26 @@ USING IT
 --------
 
   - The menus have the browser's most useful commands. The line at the
-    bottom shows the server and the speed. View > Status Bar hides it.
+    bottom shows the server, how much of its memory is in use, and the
+    speed. View > Status Bar hides it.
+  - When the server's memory is almost full, a message suggests closing
+    some tabs. Options > Memory Warning turns that off. A very large page
+    can fill the memory before the message helps. Then the page is stopped.
   - Options > Browser Settings changes the address, the key, the window
-    size, the colours, and JPEG for moving pictures. It applies the next
-    time you open the browser.
-  - File > Exit closes the window and leaves the browser running. Open it
-    again and your pages are still there. To really stop it, choose Exit in
-    Chromium's own menu.
-  - A new colour scheme applies the next time you open the browser. The
-    menu font and the page scrollbars follow after you quit Chromium from
-    its own menu.
+    size, the colours, restarts, JPEG for moving pictures, and whether
+    websites see BTTF in its User-Agent. Apply saves them. A new largest size
+    takes effect right away, the rest the next time you open the browser.
+  - Copy and paste works to and from other programs, with the middle mouse
+    button or with Edit > Copy and Paste. Only text, no pictures.
+  - File > Exit closes the browser with its window, and stops any download.
+    The next start opens a fresh window. Cookies and logins stay.
+  - If the connection breaks, the browser keeps running. Open it again and
+    your pages are still there.
+  - A new colour scheme applies the next time you open the browser. If it is
+    still running after a broken connection, and the menu font or the
+    scrollbars changed, Chromium restarts first. Your tabs come back, but
+    text typed into a page may be lost. To turn that off, choose Apply at
+    Next Restart in the settings.
   - The browser starts again by itself after the PC or Mac restarts.
   - If you want an icon, run ../icon/install-icon in a shell. It adds one
     called BTTF to the folder that you unpacked. Open that folder on the
@@ -142,7 +153,8 @@ WHAT TO TRY
     Is there one pointer, in the right place?
  6. Play a video. How smooth is it? Does the picture become sharp when you
     pause it? (There is no sound.)
- 7. Change the colour scheme and the window size, and open it again.
+ 7. Resize the window. Does the page follow?
+    Then change the colour scheme, and open the browser again.
  8. Double-click the icon, if you added it. Does it look right?
  9. Use it for a while. Does it stop, hang or slow down?
 
@@ -179,11 +191,9 @@ KNOWN LIMITS
   - Nothing is encrypted. See the top of this file.
   - There is no sound.
   - Video plays in full only on fast SGIs.
-  - Chromium runs without graphics acceleration, so WebGL and games are
-    slow.
-  - The window's size is chosen when it opens. To change it, use
-    Options > Browser Settings and open the browser again.
-  - Files you download stay on the server.
+  - There is no WebGL, so many games and 3D maps do not work.
+  - Files you download stay on the server, in /tmp/bttf-downloads unless
+    you chose another folder there.
   - There is one window. New windows and pop-ups open as tabs in it.
   - Signing in to Chromium and its password manager are turned off.
   - Tabs, the address box and some buttons stay rounded, not Motif-like.
@@ -201,12 +211,18 @@ IF SOMETHING GOES WRONG
 
 "The browser's machine did not answer"
     Is the server running? Check with "docker ps" on the PC or Mac. Is
-    the address right? Does a firewall on that machine block ports 5901
-    and 5902?
+    the address right?
+
+"The server is older than this client" or "This client is older than the
+server"
+    They come in versions of their own, and these two do not fit together.
+    The message says which one to update, and how. Updating the server
+    loses your pages and logins there, but not the key. With Compose, see
+    README.txt of the server.
 
 "The server refused: The key or the message was not accepted."
     The key is wrong. Choose Exit, and enter it again with
-        ./bttf-client -settings
+        ./bttf -settings
 
 gunzip or tar reports an error
     Copy the package again. With ftp, type "binary" first.

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Theme Chromium from a palette file. Also works while Chromium is running.
+# usage: apply-palette [FILE]     "-" reads the palette from standard input
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+set -eu
+conf=$HOME/.config/irix-look
+mkdir -p "$conf"
+# One at a time: two would share their temporary files.
+exec 9> "$conf/lock"
+flock 9
+name=$(irix-theme "${1:-/etc/irix-theme/palette}")
+
+# xsettingsd tells running programs that the theme changed.
+if [ -s "$conf/xsettingsd.pid" ] && kill -0 "$(cat "$conf/xsettingsd.pid")" 2>/dev/null; then
+	pid=$(cat "$conf/xsettingsd.pid")
+	# Chromium picks light or dark menu details from the theme before the one
+	# it is changing to, so change twice: to a second name for it, then to it.
+	ln -sfn "$name" "$HOME/.themes/$name-2"
+	cp "$conf/xsettingsd.conf" "$conf/xsettingsd.final"
+	sed "s/$name/$name-2/" "$conf/xsettingsd.final" > "$conf/xsettingsd.conf"
+	kill -HUP "$pid"
+	sleep 1
+	mv "$conf/xsettingsd.final" "$conf/xsettingsd.conf"
+	kill -HUP "$pid"
+	exit 0
+fi
+# In "docker exec", DISPLAY is the remote display, not the browser's.
+DISPLAY=${BROWSER_DISPLAY:-:1} xsettingsd -c "$conf/xsettingsd.conf" >/dev/null 2>&1 9>&- &
+echo $! > "$conf/xsettingsd.pid"
+# Give it a moment to publish the settings before the browser reads them.
+sleep 1

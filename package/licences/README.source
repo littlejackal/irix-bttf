@@ -1,7 +1,7 @@
 LICENCES
 ========
 
-dl/tightvnc.tar.bz2, and our changes to it in viewer/*.patch
+dl/tightvnc.tar.bz2, and our changes to it in client/viewer/*.patch
     GNU General Public License, version 2 or later: GPL-2.txt
 
 dl/jpeg.tar.gz

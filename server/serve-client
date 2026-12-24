@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+"""Answer the client on the SGI: apply its settings, then let its viewer in.
+
+usage: serve-client [--check] VNC_PASSWORD_FILE [CHROMIUM_ARGS...]
+
+The key is on standard input, a file that only root may open. This program and
+the browser run as another user, so the browser can't show the key.
+
+One TCP connection per launch, on port 5902:
+
+    server: WHISPERER 2 NONCE      2 is the PROTOCOL below
+    client: MAC LENGTH             MAC = HMAC-SHA256(key, "settings " NONCE "\\n" BODY)
+            BODY                   "Name: value" lines, at most 4 KB
+    server: OK WIDTHxHEIGHT        or: NO reason
+
+"Launch: ID" names a launch. When the user closes the window, the client sends
+"Close: ID" the same way, and the browser closes, unless a newer launch has
+taken over. The answer is then "OK closed". A client that only disappears leaves
+the browser running, so a broken connection loses no pages.
+
+The key itself never crosses the network. Both sides then work out a VNC
+password from the key and the nonce. It works for one minute, long enough for
+the client to open the viewer. Unknown settings are ignored and bad ones fall
+back to defaults. Raise PROTOCOL, here and in client/bttf-client.c, when an older
+client or server no longer does its job with the new one. The client compares the
+two and tells the user which half to update.
+
+Everything in BODY is untrusted, even after the MAC matched. Only numbers,
+colours and names from the lists below get any further.
+"""
+import base64
+import ctypes
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PORT = 5902
+PROTOCOL = 2  # 2: the browser closes with its window.
+MAX_BODY = 4096
+RECEIVE_SECONDS = 5
+PASSWORD_SECONDS = int(os.environ.get("PASSWORD_SECONDS", "60"))
+MIN_KEY = 11  # The shortest that "start" makes: three words of three letters.
+COMMAND_SECONDS = 10
+CLOSE_SECONDS = 5
+PR_SET_DUMPABLE = 4
+DISPLAY = ":1"
+NEEDS_RESTART = Path.home() / ".config/irix-look/needs-restart"  # From irix-theme.
+DEFAULT_SIZE = (1280, 960)
+MIN_SIZE, MAX_SIZE = (640, 480), (2560, 2048)
+COLOURS = ("BasicBackground", "TextForeground", "TextFieldBackground",
+           "TextSelectedBackground", "TextSelectedForeground",
+           "ScrollBarTroughColor", "ScrollBarControlBackground", "ButtonBackground")
+FONTS = {"helvetica": "Nimbus Sans", "times": "Nimbus Roman", "courier": "Nimbus Mono PS"}
+
+
+def log(message):
+    print("serve-client: " + message, file=sys.stderr, flush=True)
+
+
+def mac(key, purpose, nonce, body=b""):
+    return hmac.new(key, purpose + b" " + nonce + b"\n" + body, hashlib.sha256)
+
+
+def vnc_password(key, nonce):
+    """Eight characters, which is all that VNC uses."""
+    return base64.b64encode(mac(key, b"vnc", nonce).digest(), b"-_")[:8]
+
+
+def parse_font(value):
+    """Turn an X font name into "Family Style points", or None."""
+    m = re.fullmatch(r"-[a-z*]*-([a-z]+)-(bold|medium|\*)-([rio*])-[a-z*]*-[a-z*]*-(\d{1,2})(-[\w*-]*)?",
+                     value.lower(), re.ASCII)
+    if not m or m[1] not in FONTS:
+        return None
+    points = min(18, max(8, round(int(m[4]) * 72 / 96)))
+    style = (" Bold" if m[2] == "bold" else "") + (" Italic" if m[3] in "io" else "")
+    return f"{FONTS[m[1]]}{style} {points}"
+
+
+def parse_settings(body):
+    """Return (size, palette text, may restart, name BTTF). The text holds nothing but checked values."""
+    size, palette, may_restart, name_bttf = DEFAULT_SIZE, {}, True, True
+    for line in body.decode("ascii", "replace").split("\n"):
+        name, _, value = line.partition(":")
+        value = value.strip()
+        if name == "Size":
+            m = re.fullmatch(r"(\d{3,4})x(\d{3,4})", value, re.ASCII)
+            wanted = m and (int(m[1]), int(m[2]))
+            if wanted and all(lo <= v <= hi for v, lo, hi in zip(wanted, MIN_SIZE, MAX_SIZE)):
+                size = wanted
+        elif name == "Restart":
+            may_restart = value != "no"
+        elif name == "NameBTTF":
+            name_bttf = value != "no"
+        elif name in COLOURS and re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            palette[name] = value.lower()
+        elif name == "FontAntialiasing" and value in ("on", "off"):
+            palette[name] = value
+        elif name == "ObliqueLabelFont" and parse_font(value):
+            palette[name] = parse_font(value)
+    return size, "".join(f"{k}: {v}\n" for k, v in sorted(palette.items())), may_restart, name_bttf
+
+
+def parse_name(body, setting):
+    """Return the launch that "Launch" or "Close" names, or None."""
+    m = re.search(rf"^{setting}: ([0-9a-f]{{1,32}})$", body.decode("ascii", "replace"), re.ASCII | re.M)
+    return m and m[1]
+
+
+def receive(conn, key, nonce):
+    """Read one request. Return its body, or None if it is not acceptable."""
+    deadline = time.monotonic() + RECEIVE_SECONDS
+
+    def more(limit):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        conn.settimeout(left)
+        data = conn.recv(limit)
+        if not data:
+            raise ConnectionError
+        return data
+
+    head = b""
+    while not head.endswith(b"\n"):
+        if len(head) > 80:
+            return None
+        head += more(1)
+    m = re.fullmatch(rb"([0-9a-f]{64}) (\d{1,4})\n", head)
+    if not m or int(m[2]) > MAX_BODY:
+        return None
+    body = b""
+    while len(body) < int(m[2]):
+        body += more(int(m[2]) - len(body))
+    good = mac(key, b"settings", nonce, body).hexdigest().encode()
+    return body if hmac.compare_digest(good, m[1]) else None
+
+
+def store_password(path, password):
+    hidden = subprocess.run(["vncpasswd", "-f"], input=password + b"\n",
+                            stdout=subprocess.PIPE, check=True, timeout=COMMAND_SECONDS).stdout
+    new = path.with_name(path.name + ".new")
+    new.unlink(missing_ok=True)
+    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        f.write(hidden)
+    os.replace(new, path)
+
+
+def read_key(source):
+    """Read the key. It can be read again: "start" checks it first."""
+    source.seek(0)
+    key = source.read().strip()
+    if len(key) < MIN_KEY:
+        sys.exit(f"serve-client: the key must have at least {MIN_KEY} characters")
+    return key
+
+
+def look_at_start():
+    """What Chromium reads of the theme only when it starts, as a checksum."""
+    try:
+        return NEEDS_RESTART.read_text()
+    except OSError:
+        return None
+
+
+class Browser:
+    def __init__(self, password_file, args):
+        self.password_file = password_file
+        self.args = args
+        self.lock = threading.Lock()
+        self.process = None
+        self.palette = None
+        self.name_bttf = True  # to websites
+        self.started_with = None
+        self.launch = 0
+        self.opened_by = None  # The client's name for its launch.
+
+    def x(self, *command, check=True):
+        return subprocess.run(command, env={**os.environ, "DISPLAY": DISPLAY}, check=check,
+                              stdout=subprocess.PIPE, text=True, timeout=COMMAND_SECONDS).stdout
+
+    def display_works(self):
+        try:
+            self.x("xdpyinfo")
+        except subprocess.SubprocessError:
+            return False
+        return True
+
+    def resize(self, size):
+        current = re.search(r"current (\d+) x (\d+)", self.x("xrandr", "-q"))
+        if current and (int(current[1]), int(current[2])) == size:
+            return
+        w, h = map(str, size)
+        name = f"{w}x{h}"
+        output = re.search(r"^(\S+) connected", self.x("xrandr", "-q"), re.M)[1]
+        # The timings mean nothing on a virtual display. These two fail
+        # harmlessly when the size was used before.
+        for command in (["--newmode", name, "0", w, "0", "0", w, h, "0", "0", h],
+                        ["--addmode", output, name]):
+            subprocess.run(["xrandr", *command], env={**os.environ, "DISPLAY": DISPLAY},
+                           stderr=subprocess.DEVNULL, timeout=COMMAND_SECONDS)
+        self.x("xrandr", "--output", output, "--mode", name)
+
+    def disconnect(self):
+        """Close any viewer that is still open."""
+        try:
+            self.x("vncconfig", "-display", DISPLAY, "-disconnect", check=False)
+        except subprocess.TimeoutExpired:
+            log("could not close the old viewer")
+
+    def watch(self, process):
+        """Close the viewer when the browser closes."""
+        process.wait()
+        log("the browser closed")
+        with self.lock:
+            if self.process is process:  # Not if a launch has replaced it.
+                self.disconnect()
+
+    def stop_if_outdated(self):
+        """Close a browser that needs a restart for the new settings. Return whether it did."""
+        if self.started_with == (look_at_start(), self.name_bttf):
+            return False
+        log("restarting the browser for its new font, scrollbars or name")
+        self.stop()
+        return True
+
+    def stop(self):
+        """Close Chromium's window, as a user would. On a signal it loses the cookies of the last half minute."""
+        try:
+            self.x("close-windows", check=False)
+            self.process.wait(CLOSE_SECONDS)
+            return
+        except subprocess.TimeoutExpired:
+            log("the browser did not close its window")  # A page may be asking whether to leave it.
+        self.process.terminate()  # It still saves its tabs.
+        try:
+            self.process.wait(COMMAND_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(COMMAND_SECONDS)
+
+    def close(self, launch):
+        """The user closed the window of this launch, so close the browser. The next one starts afresh."""
+        with self.lock:
+            if launch != self.opened_by:
+                return  # Another window has taken over.
+            self.opened_by = None
+            self.lock_out()
+            self.disconnect()
+            if self.process and self.process.poll() is None:
+                self.stop()
+
+    def ensure_running(self, may_restart=True):
+        args = self.args
+        if self.process and self.process.poll() is None:
+            if not may_restart or not self.stop_if_outdated():
+                return
+            # The same tabs again, without one more start page.
+            args = ["--restore-last-session", *(a for a in args if a.startswith("-"))]
+        self.started_with = (look_at_start(), self.name_bttf)
+        process = self.process = subprocess.Popen(
+            ["start-chromium", *args],
+            env={**os.environ, "DISPLAY": DISPLAY, "NAME_BTTF": "yes" if self.name_bttf else "no"})
+        threading.Thread(target=self.watch, args=[process], daemon=True).start()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and process.poll() is None:
+            clients = self.x("xprop", "-root", "_NET_CLIENT_LIST", check=False)
+            if "0x" in clients:
+                time.sleep(0.5)  # Let it draw its first picture.
+                return
+            time.sleep(0.2)
+        raise RuntimeError("the browser did not start")
+
+    def recolour(self, palette):
+        if palette == self.palette:
+            return
+        subprocess.run(["apply-palette", "-"] if palette else ["apply-palette"], input=palette.encode(),
+                       stdout=subprocess.DEVNULL, check=True, timeout=2 * COMMAND_SECONDS)
+        self.palette = palette
+
+    def lock_out(self):
+        store_password(self.password_file, secrets.token_urlsafe(6).encode())
+
+    def forget_password(self, launch):
+        with self.lock:
+            if launch == self.launch:  # Not if a newer launch was just waiting.
+                self.lock_out()
+
+    def prepare(self, body, password):
+        size, palette, may_restart, name_bttf = parse_settings(body)
+        with self.lock:
+            self.name_bttf = name_bttf
+            self.opened_by = parse_name(body, "Launch")
+            self.lock_out()  # The last launch's password, if its minute isn't over.
+            self.disconnect()
+            # A wrong size or colour must not keep the browser from opening.
+            for step, value in ((self.resize, size), (self.recolour, palette)):
+                try:
+                    step(value)
+                except (OSError, subprocess.SubprocessError, TypeError) as e:
+                    log(f"{step.__name__} failed: {type(e).__name__}: {e}")
+            self.ensure_running(may_restart)
+            store_password(self.password_file, password)
+            self.launch += 1
+            timer = threading.Timer(PASSWORD_SECONDS, self.forget_password, [self.launch])
+            timer.daemon = True
+            timer.start()
+        return size
+
+
+def handle(conn, peer, key, browser, slots):
+    try:
+        with conn:
+            nonce = secrets.token_hex(16).encode()
+            conn.sendall(b"WHISPERER %d %s\n" % (PROTOCOL, nonce))
+            body = receive(conn, key, nonce)
+            if body is None:
+                log(f"refused {peer}")
+                conn.sendall(b"NO The key or the message was not accepted.\n")
+                return
+            conn.settimeout(10)
+            closing = parse_name(body, "Close")
+            if closing:
+                browser.close(closing)
+                conn.sendall(b"OK closed\n")
+                log(f"closed for {peer}")
+                return
+            try:
+                size = browser.prepare(body, vnc_password(key, nonce))
+            except (OSError, subprocess.SubprocessError, RuntimeError) as e:
+                log(f"could not prepare the browser: {type(e).__name__}: {e}")
+                conn.sendall(b"NO The browser could not start. See the container's log.\n")
+                if not browser.display_works():
+                    log("the display is gone, stopping")
+                    os._exit(1)  # Docker's restart setting can take it from here.
+                return
+            conn.sendall(b"OK %dx%d\n" % size)
+            log(f"opened for {peer} at {size[0]}x{size[1]}")
+    except OSError:
+        pass  # The other side went away or was too slow.
+    finally:
+        slots.release()
+
+
+def main():
+    args = sys.argv[1:]
+    check = args[:1] == ["--check"]
+    args = args[check:]
+    if not args:
+        sys.exit(__doc__)
+    # Other programs of this user can't look into this one's memory.
+    ctypes.CDLL(None).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
+    key, password_file = read_key(sys.stdin.buffer), Path(args[0])
+    if check:  # Before Xvnc opens its port: no usable password until a launch.
+        password_file.parent.mkdir(parents=True, exist_ok=True)
+        store_password(password_file, secrets.token_urlsafe(6).encode())
+        return
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)  # Don't pass the key on.
+    browser = Browser(password_file, args[1:])
+    slots = threading.BoundedSemaphore(8)
+    server = socket.create_server(("", PORT))
+    log(f"waiting for the client on port {PORT}")
+    while True:
+        conn, address = server.accept()
+        if slots.acquire(blocking=False):
+            threading.Thread(target=handle, args=(conn, address[0], key, browser, slots), daemon=True).start()
+        else:
+            conn.close()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,135 @@
+Copied text arrives, also when Chromium selects and copies at once, and tells the client which of the two it is.
+--- a/common/rfb/SMsgWriter.cxx
++++ b/common/rfb/SMsgWriter.cxx
+@@ -43,6 +43,8 @@
+ 
+ static LogWriter vlog("SMsgWriter");
+ 
++bool rfb::textIsOnlySelected = false;
++
+ SMsgWriter::SMsgWriter(ClientParams* client_, rdr::OutStream* os_)
+   : client(client_), os(os_),
+     nRectsInUpdate(0), nRectsInHeader(0),
+@@ -98,7 +100,9 @@
+   std::string latin1(utf8ToLatin1(str));
+ 
+   startMsg(msgTypeServerCutText);
+-  os->pad(3);
++  // Other clients ignore these three bytes.
++  os->writeU8(textIsOnlySelected ? 1 : 0);
++  os->pad(2);
+   os->writeU32(latin1.size());
+   os->writeBytes((const uint8_t*)latin1.data(), latin1.size());
+   endMsg();
+--- a/common/rfb/SMsgWriter.h
++++ b/common/rfb/SMsgWriter.h
+@@ -32,6 +32,10 @@
+ 
+ namespace rfb {
+ 
++  // The clipboard text being sent was only selected, not copied. The IRIX client
++  // keeps the two apart, as X does.
++  extern bool textIsOnlySelected;
++
+   class ClientParams;
+   class PixelFormat;
+   struct ScreenSet;
+--- a/unix/xserver/hw/vnc/vncExtInit.cc
++++ b/unix/xserver/hw/vnc/vncExtInit.cc
+@@ -34,6 +34,7 @@
+ #include <rfb/Logger_stdio.h>
+ #include <rfb/LogWriter.h>
+ #include <rfb/ServerCore.h>
++#include <rfb/SMsgWriter.h>
+ #include <rdr/HexOutStream.h>
+ #include <rfb/LogWriter.h>
+ #include <rfb/Hostname.h>
+@@ -337,8 +338,9 @@
+     desktop[scr]->announceClipboard(available);
+ }
+ 
+-void vncSendClipboardData(const char* data)
++void vncSendClipboardData(const char* data, int onlySelected)
+ {
++  rfb::textIsOnlySelected = onlySelected;
+   for (int scr = 0; scr < vncGetScreenCount(); scr++)
+     desktop[scr]->sendClipboardData(data);
+ }
+--- a/unix/xserver/hw/vnc/vncExtInit.h
++++ b/unix/xserver/hw/vnc/vncExtInit.h
+@@ -55,7 +55,7 @@
+ 
+ void vncRequestClipboard(void);
+ void vncAnnounceClipboard(int available);
+-void vncSendClipboardData(const char* data);
++void vncSendClipboardData(const char* data, int onlySelected);
+ 
+ int vncConnectClient(const char *addr, int viewOnly);
+ 
+--- a/unix/xserver/hw/vnc/vncSelection.c
++++ b/unix/xserver/hw/vnc/vncSelection.c
+@@ -50,6 +50,13 @@
+ static Bool probing;
+ static Atom activeSelection = None;
+ 
++/* The selection that we are asking about, and whether that is copied text on
++ * its way to the clients. Chromium takes CLIPBOARD and PRIMARY together. Asking
++ * about both at once mixed up the answers, and the copied text got lost. */
++static Atom askedSelection = None;
++static Bool copying = FALSE;
++static CARD32 copyingSince;
++
+ static char* cachedData = NULL;
+ 
+ struct VncDataTarget {
+@@ -511,6 +518,7 @@
+   if (rc != Success)
+     return;
+ 
++  askedSelection = selection;
+   LOG_DEBUG("Requesting %s for %s selection",
+             NameForAtom(target), NameForAtom(selection));
+ 
+@@ -558,6 +566,8 @@
+ 
+   if (target != property)
+     return;
++  if (selection != askedSelection)
++    return;
+ 
+   if (target == xaTARGETS) {
+     if (prop->format != 32)
+@@ -600,7 +610,8 @@
+     LOG_DEBUG("Sending clipboard to clients (%d bytes)",
+               (int)strlen(utf8));
+ 
+-    vncSendClipboardData(utf8);
++    vncSendClipboardData(utf8, selection == xaPRIMARY);
++    copying = FALSE;
+ 
+     free(utf8);
+   } else if (target == xaUTF8_STRING) {
+@@ -623,7 +634,8 @@
+     LOG_DEBUG("Sending clipboard to clients (%d bytes)",
+               (int)strlen(filtered));
+ 
+-    vncSendClipboardData(filtered);
++    vncSendClipboardData(filtered, selection == xaPRIMARY);
++    copying = FALSE;
+ 
+     free(filtered);
+   }
+@@ -680,6 +692,13 @@
+       !vncGetSendPrimary())
+     return;
+ 
++  /* An owner that never answers must not block this for long */
++  if (info->selection->selection == xaPRIMARY && copying &&
++      GetTimeInMillis() - copyingSince < 1000)
++    return;
++  copying = info->selection->selection == xaCLIPBOARD;
++  copyingSince = GetTimeInMillis();
++
+   LOG_DEBUG("Got clipboard notification, probing for formats");
+ 
+   probing = TRUE;

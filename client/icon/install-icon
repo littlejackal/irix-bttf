@@ -1,0 +1,41 @@
+#!/bin/sh
+# Give the client its own icon, called BTTF, on your desktop only. Needs no root.
+# usage: install-icon [-remove]
+# IRIX 6.5 keeps personal icons in ~/.desktop-HOSTNAME/filetype.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+here=`dirname "$0"`; here=`cd "$here" && pwd`
+to=$HOME/.desktop-`hostname`/filetype
+# The desktop shows a file's name under its icon, so BTTF is a link to the program.
+if test -f "$here/bttf"; then folder=$here program=bttf
+else
+	folder=`dirname "$here"`
+	case `uname -r` in 6.5*) program=n32-mips3/bttf;; *) program=o32-mips2/bttf;; esac
+fi
+# Never touch a file or a link that isn't ours. In ls, a link's target comes last.
+link=$folder/BTTF
+case `ls -ld "$link" 2>/dev/null` in
+	'') ours=none;;
+	l*"-> $program") ours=yes;;
+	*) ours=no;;
+esac
+if test "$1" = -remove; then
+	rm -f "$to/bttf.ftr" "$to/bttf.fti"
+	test $ours = yes && rm -f "$link"
+	# With no other personal icons left, take away the rest too.
+	if ls "$to"/*.ftr >/dev/null 2>&1; then :; else
+		rm -f "$to/desktop.otr"
+		cmp -s "$to/Makefile" /usr/lib/filetype/Makefile.personal && rm -f "$to/Makefile"
+		rmdir "$to" 2>/dev/null
+		exit 0
+	fi
+else
+	test $ours = no && { echo "$link is there already, and isn't our link. Move it away first." >&2; exit 1; }
+	mkdir -p "$to" || exit 1
+	test -f "$to/Makefile" || cp /usr/lib/filetype/Makefile.personal "$to/Makefile" || exit 1
+	cp "$here/bttf.fti" "$to/bttf.fti" || exit 1
+	sed "s|FOLDER|$to|" "$here/bttf.ftr" > "$to/bttf.ftr" || exit 1
+	test $ours = yes || ln -s "$program" "$link" || exit 1
+	echo "The icon is $link"
+fi
+cd "$to" && make

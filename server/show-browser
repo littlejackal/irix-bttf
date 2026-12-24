@@ -1,0 +1,25 @@
+#!/bin/sh
+# Show the browser's VNC desktop on an X display, titled like a normal browser.
+# usage: show-browser X_DISPLAY [viewer options]     e.g. show-browser sgi:0
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+set -eu
+target=$1; shift
+source=${BROWSER_DISPLAY:-:1}
+position=$(pick-position "$target" "$source" || true)
+name=bttf-$(hostname)-$$
+
+mirror-window "$source" "$target" "$name" &
+mirror=$!
+trap 'kill $mirror 2>/dev/null || true' EXIT
+trap 'exit 143' INT TERM
+
+# -x11cursor turns off the viewer's own dot-shaped cursor, so that the shape
+# set by mirror-window shows.
+# -title covers the moment before mirror-window finds the window.
+DISPLAY=$target xtightvncviewer -name "$name" -title Chromium \
+	-x11cursor -encodings "copyrect raw" \
+	${position:+-geometry "$position"} "$@" "localhost$source" &
+viewer=$!
+trap 'kill $viewer $mirror 2>/dev/null || true' EXIT
+wait $viewer

@@ -12,13 +12,13 @@ alone. Without a palette file you get an IRIX-style grey.
 2. Mount it over `/etc/irix-theme/palette`. The file must be readable by every
    user, because the browser doesn't run as root:
 
-       docker build -t irix-bttf docker
+       docker build -t bttf-server docker
        docker run -d --name browser --init --shm-size=1g \
          --security-opt seccomp=$PWD/docker/seccomp.json \
          --security-opt no-new-privileges \
          -e DISPLAY=sgi:0 \
          -v $PWD/my.palette:/etc/irix-theme/palette:ro \
-         irix-bttf
+         bttf-server
 
 The seccomp profile is what lets Chromium start with its sandbox on.
 

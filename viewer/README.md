@@ -14,8 +14,9 @@ All three were built and run on one SGI, a 700 MHz R16000 with IRIX 6.5.30. Noth
     # copy BUILD to ~/vncviewer-test on the SGI, then there:
     ./build-irix.sh
 
+- `lib/libviewer.a` is the same viewer as a part of [`bttf-client`](../docs/client.md), which is what users start. `embedded.c` replaces its Athena widgets there, because Motif can't share a program with them.
 - `vncviewer-stock` has only test counters and no bell.
-- `vncviewer-tuned` decodes JPEG straight into the window's image and draws each update in one go, so half-finished updates don't show. Run it with `-x11cursor`. The SGI then draws the pointer itself, in the browser's shape and two colours. `tests/viewer-pointer.sh BUILD` checks that on Linux.
+- `bttf-viewer` decodes JPEG straight into the window's image and draws each update in one go, so half-finished updates don't show. Run it with `-x11cursor`. The SGI then draws the pointer itself, in the browser's shape and two colours. `tests/viewer-pointer.sh BUILD` checks that on Linux.
 
 **Displays.** The viewer picks the TrueColor mode with the most colours the display offers, up to 24 bits, even if it isn't the default, and otherwise 256 colours. With fewer than 24 bits it dithers, and in 256 colours it keeps plain greys clean. `-depth 8` (or 12, 15, 24) forces one. `tests/viewer-displays.sh BUILD` checks this on Linux. On the R16000, scrolling took 6 ms of processor time per update at 24 bits, 16 ms at 8 bits and 19 ms at 15 bits. Older machines will be several times slower.
 

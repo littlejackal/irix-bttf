@@ -1,0 +1,5 @@
+{
+ "manifest_version": 3, "name": "One window", "version": "1",
+ "description": "The SGI shows one window, so every page opens as a tab of it.",
+ "background": {"service_worker": "one-window.js"}
+}

@@ -14,7 +14,7 @@ docker run --rm -i --init --shm-size=1g --entrypoint sh --security-opt seccomp="
 set -e
 mkdir /tmp/w; cp -r /src /tmp/w/; cp /browser /tmp/w/; cd /tmp/w/src/vncviewer
 sed -i 's/output_components != 4/output_components != 3/' tight.c
-gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../../vncviewer-tuned argsresources.c caps.c colour.c cursor.c \
+gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../../bttf-viewer argsresources.c caps.c colour.c cursor.c \
 	desktop.c dialogs.c fullscreen.c listen.c misc.c popup.c rfbproto.c selection.c shm.c sockets.c tunnel.c vncviewer.c ../libvncauth/*.c \
 	-DMITSHM -lXaw -lXmu -lXt -lXext -lX11 -ljpeg -lz
 Xvnc :1 -SecurityTypes None -localhost -geometry 800x600 -depth 24 >/dev/null 2>&1 &
@@ -24,7 +24,7 @@ printf '<title>First page</title>one' >/tmp/a.html; printf '<meta charset=utf-8>
 DISPLAY=:1 chromium --no-first-run --password-store=basic --disable-gpu --user-data-dir=/tmp/p file:///tmp/a.html >/dev/null 2>&1 &
 sleep 5; /docker/announce-title :1 & sleep 1
 DISPLAY=:2 /tmp/w/browser localhost:1 >/tmp/v.log 2>&1 & sleep 2
-title() { DISPLAY=:2 xwininfo -root -tree | iconv -f latin1 -t utf-8 | sed -n 's/.*"\(.*\)": ("vncviewer-tuned.*/\1/p'; }
+title() { DISPLAY=:2 xwininfo -root -tree | iconv -f latin1 -t utf-8 | sed -n 's/.*"\(.*\)": ("bttf-viewer.*/\1/p'; }
 fail=0; check() { got=$(title); if [ "$got" = "$1" ]; then echo "ok: $got"; else echo "FAIL: got '$got', wanted '$1'"; fail=1; fi; }
 check "First page - Chromium"
 export DISPLAY=:1; xdotool key ctrl+l; xdotool type file:///tmp/b.html; xdotool key Return; sleep 3

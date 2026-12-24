@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
    Copyright (C) 2026 littlejackal */
 /*
- * chromium-settings: a settings window for the launcher, chromium.c.
+ * The settings window of bttf-client. bttf-client.c calls settings_main().
  *
- * It edits ~/.irix-bttf, the launcher's own file, one line at a time,
+ * It edits ~/.bttf-client, the client's own file, one line at a time,
  * and keeps lines that it does not know. Like SGI's own windows under
  * Desktop > Customize, it saves each change at once, so there is no OK button.
- * The launcher reads the file when it opens the browser.
+ * The client reads the file when it opens the browser.
  *
- * The saved key is never shown, not even its length. A new one shows as stars
- * while it is typed, unless Show is on.
+ * The key only shows while Show is on. Otherwise MASK stands for a saved key,
+ * whatever its length, and a new one shows as stars.
  *
  * Plain C89 and Motif 1.2, which is what IRIX 5.3 has. To add a setting, give
  * it a name in "names", a factory value, and a row in build().
@@ -39,9 +39,9 @@
 #include <Xm/TextF.h>
 #include <Xm/ToggleB.h>
 
-#define CONFIG ".irix-bttf"
+#define CONFIG ".bttf-client"
 #define DEFAULT_PORT "5902"
-#define LINE 512                /* the launcher's limit for a line */
+#define LINE 512                /* the client's limit for a line */
 #define VALUE 256
 #define PATHLEN 1024
 
@@ -65,6 +65,8 @@ static char size_value[MAX_SIZES][VALUE];
 static int size_count;
 static Widget desktop_colours, own_colours, jpeg;
 static Widget show_typed;
+#define MASK "***-***-***"
+static int replacing;                   /* the first letters typed over MASK are on their way */
 static char typed[VALUE];               /* the key that is being typed, which its field may show as stars */
 static const char *problem = "";        /* what is wrong with a field, if anything */
 static int loading;                     /* we are changing a field, not the user */
@@ -80,7 +82,7 @@ static String fallbacks[] = {
     "*paletteFileList: BaseColorPalette, FontPalette",
     "*keyboardFocusPolicy: explicit",
     "*title: Browser Settings",
-    "*iconName: Browser",
+    "*iconName: BTTF",
     "*XmToggleButton.highlightThickness: 1",
     "*dragReceiverProtocolStyle: DRAG_NONE",
     NULL
@@ -127,7 +129,7 @@ static void load(void)
 
     if (!f)
         return;
-    /* The launcher refuses a file that others can read. */
+    /* The client refuses a file that others can read. */
     if (!fstat(fileno(f), &st) && st.st_uid == getuid() && (st.st_mode & 077)
         && !chmod(path, 0600))
         exposed = 1;
@@ -153,7 +155,7 @@ static int write_line(int which, const char *value)
     FILE *in, *out;
     int fd, done = 0, bad, why;
 
-    /* Another window, or "chromium -setup", may be saving too. */
+    /* Another window, or "bttf-client -setup", may be saving too. */
     sprintf(fresh, "%s.%ld", path, (long)getpid());
     unlink(fresh);
     fd = open(fresh, O_WRONLY | O_CREAT | O_EXCL, 0600);
@@ -259,6 +261,15 @@ static void show_key_state(void)
     set_label(key_state, now[KEY][0] ? "Saved" : "Not set");
 }
 
+/* Forget what was typed. The saved key takes its place, or MASK without Show. */
+static void refresh_key(int shown)
+{
+    memset(typed, 0, sizeof typed);
+    if (now[KEY][0])
+        strcpy(typed, shown ? now[KEY] : MASK);
+    set_field(key, typed);
+}
+
 /* Save what was typed into the three fields. Return 0 if one is wrong. */
 static int save_fields(void)
 {
@@ -300,12 +311,15 @@ static int save_fields(void)
         ;
     if (text[i])
         problem = "That key has a line break or an odd character, so it was not saved.";
-    else if (text[0]) {
+    else if (!text[0] || !strcmp(text, MASK) || !strcmp(text, now[KEY]))
+        refresh_key(XmToggleButtonGetState(show_typed));
+    else if (strchr(text, '*'))         /* most likely some of MASK, by mistake */
+        problem = "A key can't have a * in it, so it was not saved.";
+    else {
         if (!change(KEY, text))
             saved = 0;
         else {
-            memset(typed, 0, sizeof typed);
-            set_field(key, "");
+            refresh_key(XmToggleButtonGetState(show_typed));
             hint = HINT;
         }
         show_key_state();
@@ -322,6 +336,20 @@ static void field_done(Widget w, XtPointer data, XtPointer call)
     save_fields();
 }
 
+/* Put what is typed so far in the field, as stars unless Show is on. */
+static void redraw_key(XtPointer data, XtIntervalId *id)
+{
+    char text[VALUE];
+
+    replacing = 0;
+    strcpy(text, typed);
+    if (!XmToggleButtonGetState(show_typed))
+        memset(text, '*', strlen(text));
+    set_field(key, text);
+    XmTextFieldSetInsertionPosition(key, strlen(text));
+    memset(text, 0, sizeof text);
+}
+
 /* Keep the key in "typed" and let the field show stars, unless Show is on. */
 static void hide_key(Widget w, XtPointer data, XtPointer call)
 {
@@ -331,6 +359,21 @@ static void hide_key(Widget w, XtPointer data, XtPointer call)
     if (loading || v->reason != XmCR_MODIFYING_TEXT_VALUE)
         return;
     added = v->text && v->text->ptr ? v->text->length : 0;
+    /* A change to MASK replaces all of it. The field can't be set from in here. */
+    if (replacing || (now[KEY][0] && !strcmp(typed, MASK))) {
+        v->doit = False;
+        if (!replacing) {
+            typed[0] = 0;
+            replacing = 1;
+            XtAppAddTimeOut(XtWidgetToApplicationContext(w), 0, redraw_key, NULL);
+        }
+        length = strlen(typed);
+        if (length + added < VALUE) {
+            memcpy(typed + length, v->text ? v->text->ptr : "", added);
+            typed[length + added] = 0;
+        }
+        return;
+    }
     if (v->startPos < 0 || v->endPos > length || v->startPos > v->endPos
         || length - (v->endPos - v->startPos) + added >= VALUE) {
         v->doit = False;
@@ -344,12 +387,16 @@ static void hide_key(Widget w, XtPointer data, XtPointer call)
     }
 }
 
-/* Show what is typed so far, or hide it again. */
+/* Show the saved key, or what is typed so far. Or hide it again. */
 static void show_chosen(Widget w, XtPointer data, XtPointer call)
 {
     char text[VALUE];
     XmTextPosition at = XmTextFieldGetInsertionPosition(key);
 
+    if (!typed[0] || !strcmp(typed, MASK) || !strcmp(typed, now[KEY])) {
+        refresh_key(((XmToggleButtonCallbackStruct *)call)->set);
+        return;
+    }
     strcpy(text, typed);
     if (!((XmToggleButtonCallbackStruct *)call)->set)
         memset(text, '*', strlen(text));
@@ -408,8 +455,7 @@ static void show(void)
 
     set_field(address, now[HOST]);
     set_field(port, now[PORT][0] ? now[PORT] : DEFAULT_PORT);
-    memset(typed, 0, sizeof typed);
-    set_field(key, "");
+    refresh_key(XmToggleButtonGetState(show_typed));
     show_key_state();
     if (now[SIZE][0]) {
         for (i = 0; i < size_count && strcmp(size_value[i], now[SIZE]); i++)
@@ -518,11 +564,11 @@ static void show_help(Widget w, XtPointer data, XtPointer call)
         "These settings are for the browser that runs on another machine.\n"
         "Each change is saved at once and applies the next time you open the browser.\n"
         "\n"
-        "Address and Port: where the browser's container runs.\n"
+        "Address and Port: where the server runs.\n"
         "\n"
-        "Key: what the container's machine shows when you start the container. It is saved\n"
-        "where only you can read it. Type a new one to replace it. Show lets you see what\n"
-        "you type, but never the saved key.\n"
+        "Key: what the server shows when you start it. It is saved\n"
+        "where only you can read it. Type a new one to replace it. Show lets you see the\n"
+        "saved key, or the one that you are typing.\n"
         "\n"
         "Window Size: Automatic uses 1280 x 960, or less on a smaller screen.\n"
         "\n"
@@ -679,7 +725,7 @@ static void build(void)
     help_for(address, "The machine that runs the browser: its name or number.");
     r = row(column, "Port:");
     port = field(r, 6, 5);
-    help_for(port, "The container's settings port, usually " DEFAULT_PORT ".");
+    help_for(port, "The server's settings port, usually " DEFAULT_PORT ".");
     r = row(column, "Key:");
     key = field(r, 24, VALUE - 1);
     XtAddCallback(key, XmNmodifyVerifyCallback, hide_key, NULL);
@@ -694,7 +740,7 @@ static void build(void)
     XmStringFree(s);
     after(show_typed, key);
     XtAddCallback(show_typed, XmNvalueChangedCallback, show_chosen, NULL);
-    help_for(show_typed, "Show the key while you type it. The saved key is never shown.");
+    help_for(show_typed, "Show the saved key, or the one that you are typing.");
     after(key_state, show_typed);
 
     r = row(column, "Window Size:");
@@ -773,7 +819,7 @@ static void build(void)
     XtManageChild(form);
 }
 
-int main(int argc, char **argv)
+int settings_main(int argc, char **argv)
 {
     struct passwd *pw;
     char *h = getenv("HOME");
@@ -782,14 +828,14 @@ int main(int argc, char **argv)
     if (!h && (pw = getpwuid(getuid())))
         h = pw->pw_dir;
     if (!h || strlen(h) + strlen(CONFIG) + 2 > sizeof path) {
-        fprintf(stderr, "chromium-settings: Cannot find your home folder.\n");
+        fprintf(stderr, "bttf-settings: Cannot find your home folder.\n");
         return 1;
     }
     sprintf(path, "%s/%s", h, CONFIG);
     load();
     memcpy(before, now, sizeof before);
 
-    top = XtVaAppInitialize(&app, "ChromiumSettings", NULL, 0, &argc, argv, fallbacks,
+    top = XtVaAppInitialize(&app, "BttfSettings", NULL, 0, &argc, argv, fallbacks,
                             XmNallowShellResize, True,
                             XmNmwmDecorations, MWM_DECOR_ALL | MWM_DECOR_RESIZEH | MWM_DECOR_MAXIMIZE,
                             XmNmwmFunctions, MWM_FUNC_ALL | MWM_FUNC_RESIZE | MWM_FUNC_MAXIMIZE,

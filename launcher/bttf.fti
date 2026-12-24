@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 littlejackal
-# Icon drawing for chromium.ftr: a browser window with a globe. Our own drawing.
+# Icon drawing for bttf.ftr: a browser window with a globe. Our own drawing.
 color(shadowcolor);
 bgnpolygon();
 vertex(28.0,14.0);

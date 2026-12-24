@@ -3,7 +3,7 @@
 # - DISPLAY is set: a viewer in this container opens a window on that X display.
 # - Otherwise, started as root: wait for the launcher on the SGI, which opens its
 #   own viewer. The key is the one mounted at /run/secrets/browser-key, or one
-#   that is made here at the first start. See docs/launcher.md.
+#   that is made here at the first start. See docs/client.md.
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 littlejackal
 set -eu
@@ -15,7 +15,7 @@ if [ -n "$target" ] && [ "$(id -u)" = 0 ]; then
 	exit 1
 elif [ "$(id -u)" = 0 ]; then
 	if [ ! -e "$key" ]; then
-		key=/var/lib/irix-bttf/key
+		key=/var/lib/bttf-server/key
 		if [ ! -s "$key" ]; then
 			# Three words, easy to type on the SGI. Not much against a listener
 			# who tries them all, but this is for private networks only.
@@ -23,7 +23,7 @@ elif [ "$(id -u)" = 0 ]; then
 			[ "$(tr -cd - < "$key.new")" = -- ] || { echo "start: could not make a key" >&2; exit 1; }
 			mv "$key.new" "$key"
 		fi
-		echo "start: to see the key for the SGI: docker exec irix-bttf show-key"
+		echo "start: to see the key for the SGI: docker exec bttf-server show-key"
 	fi
 	# Only root may read the key. Open it, then carry on as the browser's user.
 	export HOME=/home/browser KEY_IS_OPEN=1

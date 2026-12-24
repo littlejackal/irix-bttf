@@ -1,10 +1,12 @@
-CHROMIUM ON AN SGI: TEST PACKAGE @VERSION@
+BTTF CLIENT @VERSION@: CHROMIUM ON AN SGI
 =====================================
 
-This shows a current Chromium in a window on your SGI. The browser itself
-runs in a Docker container on a Linux PC or a Mac. A small program on the
-SGI shows its window and sends back your mouse and keyboard, and gives the
-browser your own desktop's colours.
+This shows a current Chromium in a window on your SGI. It has two halves:
+
+    the server    runs the browser itself, in Docker on a Linux PC or a Mac
+    the client    this package. It shows the browser's window on the SGI,
+                  sends back your mouse and keyboard, and gives the browser
+                  your own desktop's colours
 
 This is an early test version. Please expect problems, and report them.
 
@@ -27,8 +29,8 @@ The SGI: see "Which machines" below. You need about 2 MB of disk space.
 There is nothing to install and you do not need root. The programs run from
 the folder that you unpack.
 
-Another machine that runs the browser itself: a Linux PC or a Mac with
-Docker. Step 1 sets it up.
+Another machine for the server: a Linux PC or a Mac with Docker. Step 1 sets
+it up.
 
 The network between them: 100 Mb/s or faster.
 
@@ -37,7 +39,7 @@ WHICH MACHINES
 --------------
 
 Tested: one SGI, a 700 MHz R16000 with IRIX 6.5.30 and a 24-bit display.
-The viewer's drawing was also checked there at 8 and 15 bits.
+The client's drawing was also checked there at 8 and 15 bits.
 
 Expected to work, but never tried:
   - any SGI with an R4000 or newer processor and any release of IRIX 6.5,
@@ -50,7 +52,7 @@ Older machines will be slower, and we do not know by how much.
 Uncertain:
   - IRIX 5.3, with an R4000 or newer. The o32-mips2 build is meant for it.
     That build has only ever run on IRIX 6.5 and may not start at all.
-  - A Mac, or a Linux machine with an ARM processor, for the container.
+  - A Mac, or a Linux machine with an ARM processor, for the server.
 
 Will not work: an R2000 or R3000 processor, or anything older than
 IRIX 5.3.
@@ -58,82 +60,73 @@ IRIX 5.3.
 Your report helps most if your machine is not the tested one.
 
 
-STEP 1: SET UP THE PC OR MAC
-----------------------------
+STEP 1: START THE SERVER ON THE PC OR MAC
+-----------------------------------------
 
 Do this first, on that machine and not on the SGI. It needs Docker. Get the
-newest irix-bttf-server.sh from
+newest bttf-server.sh from
 
-    https://github.com/littlejackal/irix-bttf/releases
+    https://github.com/littlejackal/irix-bttf/releases/latest
 
 and in a shell, in the folder where you saved it:
 
-    sh irix-bttf-server.sh start
+    sh bttf-server.sh start
 
-On Linux you may need "sudo" in front. It downloads and starts the browser,
+On Linux you may need "sudo" in front. It downloads and starts the server,
 and then shows an address and a key. You need both in step 2.
 
 
-STEP 2: ON THE SGI
-------------------
+STEP 2: SET UP THE CLIENT ON THE SGI
+------------------------------------
 
 Log in to the desktop as yourself, not as root, and open a shell.
 
- 1. Copy @SGI@.tar.gz to the SGI. With ftp, type
+ 1. Copy @CLIENT@.tar.gz to the SGI. With ftp, type
     "binary" first. Then unpack it where you want to keep it:
 
-        gunzip @SGI@.tar.gz
-        tar xof @SGI@.tar
+        gunzip @CLIENT@.tar.gz
+        tar xof @CLIENT@.tar
 
     The "o" makes the files yours. Without it, IRIX may give them to root.
 
  2. Go to the folder for your IRIX: n32-mips3 for IRIX 6.5, or o32-mips2 for
     anything older.
 
-        cd @SGI@/n32-mips3
+        cd @CLIENT@/n32-mips3
 
- 3. Enter the address and the key from step 1:
+ 3. Start it. This is the only program there is:
 
-        ./chromium-settings
+        ./bttf-client
 
-    Type each one in its field and press Enter. To see the key while
-    you type it, turn on Show next to it. Then close the window. This is
-    saved in the file .irix-bttf in your home folder, which only you can
-    read.
+    The first time, it opens the settings. Type the address and the key
+    from step 1, each in its field, and press Enter after each. To see the
+    key while you type it, turn on Show next to it. Then close the window.
+    This is saved in the file .bttf-client in your home folder, which only
+    you can read.
 
- 4. Open the browser:
-
-        ./chromium
-
-    The first time, it warns that the network is not encrypted. Choose
-    Continue if you accept that. The window can take half a minute to open.
+ 4. Next, it warns that the network is not encrypted. Choose Continue if you
+    accept that. The browser can take half a minute to open.
 
 
 USING IT
 --------
 
-You only ever need to start "chromium". There are three programs for now:
-
-    chromium             start this one. It opens the browser.
-    chromium-settings    the settings window
-    vncviewer-tuned      draws the browser's window. chromium starts it.
-
-They need each other and the small file "browser", so keep each folder
-together. A later release will merge them into a single program.
-
-  - Closing the window leaves the browser running. Open it again and your
-    pages are still there. To really stop it, choose Exit in Chromium's own
-    menu.
-  - chromium-settings also sets the window size, the colours, and JPEG for
-    moving pictures.
+  - The menus have the browser's most useful commands. The line at the
+    bottom shows the server and the speed. View > Status Bar hides it.
+  - Options > Browser Settings changes the address, the key, the window
+    size, the colours, and JPEG for moving pictures. It applies the next
+    time you open the browser.
+  - File > Exit closes the window and leaves the browser running. Open it
+    again and your pages are still there. To really stop it, choose Exit in
+    Chromium's own menu.
   - A new colour scheme applies the next time you open the browser. The
     menu font and the page scrollbars follow after you quit Chromium from
     its own menu.
   - The browser starts again by itself after the PC or Mac restarts.
-  - If you want chromium to have its own icon on your desktop, run
-    ../icon/install-icon in a shell. Then open the programs' folder on the
-    desktop and double-click "chromium". It changes only your own desktop,
-    and ../icon/install-icon -remove undoes it.
+  - If you want an icon, run ../icon/install-icon in a shell. It adds one
+    called BTTF to the folder that you unpacked. Open that folder on the
+    desktop and double-click BTTF. It changes only your own desktop, and
+    ../icon/install-icon -remove undoes it.
 
 
 WHAT TO TRY
@@ -162,7 +155,7 @@ Open an issue at
 or send your report to the person who gave you this package. Good news helps
 too. Please include:
 
-  - Test package @VERSION@
+  - BTTF client @VERSION@, and the version of the server if you know it
   - What you did, what you expected and what happened. For a problem, the
     exact message helps, and so does a photo or screenshot.
   - Your SGI. This writes a description to the file my-sgi.txt:
@@ -171,10 +164,10 @@ too. Please include:
 
     It leaves out names, addresses and serial numbers, but look through it
     before you send it.
-  - The machine that runs the container: its processor, memory and system,
+  - The machine that runs the server: its processor, memory and system,
     and the speed of your network.
   - If the browser did not open: the last lines of
-    "docker logs irix-bttf". Look through them first, as they can
+    "docker logs bttf-server". Look through them first, as they can
     hold addresses of pages.
 
 Never send the key.
@@ -189,16 +182,17 @@ KNOWN LIMITS
   - Chromium runs without graphics acceleration, so WebGL and games are
     slow.
   - The window's size is chosen when it opens. To change it, use
-    chromium-settings and open the browser again.
-  - Files you download stay in the container.
+    Options > Browser Settings and open the browser again.
+  - Files you download stay on the server.
+  - There is one window. New windows and pop-ups open as tabs in it.
+  - Signing in to Chromium and its password manager are turned off.
   - Tabs, the address box and some buttons stay rounded, not Motif-like.
   - Some displays can only show few colours. The picture is then dotted.
   - An X display that packs 24-bit colour into 3 bytes gets an error message
     instead of a picture.
-  - A picture that got damaged on the network can make the viewer hang and
-    keep the processor busy. Nothing is lost. End it with
-        /sbin/killall vncviewer-tuned
-    and open the browser again.
+  - A picture that got damaged on the network can make the client hang and
+    keep the processor busy. Nothing is lost. Choose File > Exit, and open
+    the browser again.
   - Only one window at a time. A second one takes over from the first.
 
 
@@ -206,12 +200,13 @@ IF SOMETHING GOES WRONG
 -----------------------
 
 "The browser's machine did not answer"
-    Is the container running? Check with "docker ps" on the PC or Mac. Is
+    Is the server running? Check with "docker ps" on the PC or Mac. Is
     the address right? Does a firewall on that machine block ports 5901
     and 5902?
 
-"The container refused: The key or the message was not accepted."
-    The key is wrong. Enter it again in chromium-settings.
+"The server refused: The key or the message was not accepted."
+    The key is wrong. Choose Exit, and enter it again with
+        ./bttf-client -settings
 
 gunzip or tar reports an error
     Copy the package again. With ftp, type "binary" first.
@@ -223,7 +218,7 @@ REMOVING IT
 If you added the icon, first run ../icon/install-icon -remove. Then delete
 the folder and the .tar file, and the saved settings and key:
 
-    rm $HOME/.irix-bttf
+    rm $HOME/.bttf-client
 
 On the PC or Mac, see the README there.
 
@@ -231,8 +226,8 @@ On the PC or Mac, see the README there.
 WHAT IS IN HERE
 ---------------
 
-    n32-mips3/      the programs for IRIX 6.5
-    o32-mips2/      the programs for older systems, untested there
+    n32-mips3/      the program for IRIX 6.5
+    o32-mips2/      the program for older systems, untested there
     icon/           the desktop icon, if you want it
     machine-info    describes your SGI for a report
     licences/       the licences. Start with licences/README

@@ -1,16 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
    Copyright (C) 2026 littlejackal */
 /*
- * chromium: open the browser that runs in the container, on this SGI.
+ * bttf-client: open the browser that runs on the server, on this SGI.
  *
- * usage: chromium                       open the browser
- *        chromium -setup HOST[:PORT]    save where the container is, and its key
- *        chromium -colours              show the colours and font it would send
+ * usage: bttf-client                       open the browser
+ *        bttf-client -setup HOST[:PORT]    save where the server is, and its key
+ *        bttf-client -colours              show the colours and font it would send
  *
  * It reads the desktop's colours, sends them with a window size to the
- * container's settings port, and starts the VNC viewer when the browser is
+ * server's settings port, and starts the VNC viewer when the browser is
  * ready. docker/serve-launcher describes the messages. The settings are in
- * ~/.irix-bttf, which only its owner may read.
+ * ~/.bttf-client, which only its owner may read.
+ *
+ * One program holds all the parts, and starts itself again for each of them.
+ * So the picture can't hold up the menus, and a viewer that stops with an error
+ * leaves the window open:
+ *
+ *   bttf-client                     the window with the menus (window.c)
+ *     -into WINDOW SIZE             connects, for that window
+ *       -viewer ...                 draws in it (../viewer/embedded.c)
+ *     -settings                     the settings window (settings.c)
  *
  * Plain C89 and X11, so that any compiler and a stock IRIX 6.5 will do. It also
  * avoids what IRIX 5.3 lacks, such as snprintf(), <ctype.h>'s newer tables and
@@ -37,6 +46,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <X11/Xlib.h>
+#include <X11/Xutil.h>
 
 #ifndef SCHEMES
 #define SCHEMES "/usr/lib/X11/schemes"
@@ -44,17 +54,29 @@
 #ifndef XCONFIRM
 #define XCONFIRM "/usr/bin/X11/xconfirm"        /* IRIX's own dialog box */
 #endif
-#define CONFIG ".irix-bttf"
+#define CONFIG ".bttf-client"
 #define DEFAULT_PORT 5902       /* the VNC port is the one before it */
 #define CONNECT_SECONDS 10
 #define READY_SECONDS 60        /* the first start of the browser takes a while */
 #define LINE 512
+#define BARS 64                 /* about the height of the window's two bars */
 #define PATHLEN 1024
 #define BODY 4096
+
+/* The other parts, each with a main() of its own. */
+extern int window_main(int argc, char **argv);
+extern int settings_main(int argc, char **argv);
+extern int viewer_main(int argc, char **argv);
+#ifdef ALONE                    /* tests/launcher.sh builds this file by itself */
+int window_main(int argc, char **argv) { fprintf(stderr, "window %s\n", argv[1]); return 0; }
+int settings_main(int argc, char **argv) { fprintf(stderr, "settings\n"); return 0; }
+int viewer_main(int argc, char **argv) { return 0; }
+#endif
 
 static char home[PATHLEN];
 static char host[256], key[256], size[32], viewer_option[32];
 static int port = DEFAULT_PORT, send_colours = 1, warned = 0;
+static char *into = NULL;       /* the window that the picture goes in */
 
 /* ---- messages ---- */
 
@@ -64,10 +86,11 @@ static void fail(const char *text, const char *detail)
     pid_t pid;
 
     alarm(0);                   /* or it would end the dialog */
-    fprintf(stderr, "chromium: %s%s%s\n", text, detail ? " " : "", detail ? detail : "");
-    if (!isatty(2) && (pid = fork()) >= 0) {
+    fprintf(stderr, "bttf-client: %s%s%s\n", text, detail ? " " : "", detail ? detail : "");
+    /* The window shows the line itself. */
+    if (!isatty(2) && !into && (pid = fork()) >= 0) {
         if (!pid) {
-            execl(XCONFIRM, "xconfirm", "-c", "-header", "Chromium", "-icon", "error",
+            execl(XCONFIRM, "xconfirm", "-c", "-header", "BTTF", "-icon", "error",
                   "-B", "OK", "-t", text, detail ? "-t" : (char *)0, detail, (char *)0);
             _exit(1);
         }
@@ -243,8 +266,8 @@ static void config_path(char *path)
     sprintf(path, "%s/%s", home, CONFIG);
 }
 
-/* Find a program that sits next to this one. Return 0 if it isn't there. */
-static int find_beside(const char *self, const char *name, char *path)
+/* Find this program's own file, to start it again. */
+static void find_self(const char *self, char *path)
 {
     char dir[PATHLEN], *p, *slash;
     int n;
@@ -272,20 +295,16 @@ static int find_beside(const char *self, const char *name, char *path)
         if (p - path + n < PATHLEN - 20)
             strcpy(p, dir);
     }
-    if ((slash = strrchr(path, '/')))
-        strcpy(slash + 1, name);
-    return slash && !access(path, X_OK);
+    if (access(path, X_OK))
+        fail("This program can't find itself. Start it with its whole path.", NULL);
 }
 
-static void fail_setup(const char *self, const char *problem)
+static void fail_setup(const char *problem)
 {
-    char path[PATHLEN];
-
-    fail(problem, find_beside(self, "chromium-settings", path)
-         ? "Run chromium-settings." : "In a shell, run: chromium -setup HOST");
+    fail(problem, "Run: bttf-client -settings");
 }
 
-static void read_config(const char *self)
+static void read_config(void)
 {
     char path[PATHLEN + 32], line[LINE], *v;
     struct stat st;
@@ -294,7 +313,7 @@ static void read_config(const char *self)
     config_path(path);
     f = fopen(path, "r");
     if (!f)
-        fail_setup(self, "Not set up yet.");
+        fail_setup("Not set up yet.");
     if (fstat(fileno(f), &st) < 0 || st.st_uid != getuid() || (st.st_mode & 077))
         fail("Other users can read the key. In a shell, run: chmod 600", path);
     while (fgets(line, sizeof line, f)) {
@@ -310,7 +329,7 @@ static void read_config(const char *self)
     }
     fclose(f);
     if (!host[0] || host[0] == '-' || !key[0] || port < 2 || port > 65535)
-        fail_setup(self, "The settings are incomplete.");
+        fail_setup("The settings are incomplete.");
 }
 
 static struct termios before;
@@ -326,7 +345,7 @@ static void echo_again(int sig)
 /* Remove what a save that was cut short left behind, as it has the key in it. */
 static void remove_leftovers(void)
 {
-    static const char name[] = ".irix-bttf.";
+    static const char name[] = ".bttf-client.";
     char path[PATHLEN + 300], *end;
     struct dirent *e;
     long pid;
@@ -397,7 +416,7 @@ static void setup(char *where)
         port = atoi(colon + 1);
     }
     if (!where[0] || where[0] == '-' || strlen(where) > 250 || port < 2 || port > 65535)
-        fail("usage: chromium -setup HOST[:PORT]", NULL);
+        fail("usage: bttf-client -setup HOST[:PORT]", NULL);
     if (tty) {
         printf("Key (it is not shown): ");
         fflush(stdout);
@@ -446,7 +465,7 @@ static void setup(char *where)
 /* Ask with a dialog, or in the shell if there is none. Return 1 to go on. */
 static int accepts_risk(void)
 {
-    static const char dialog[] = XCONFIRM " -c -header Chromium -icon warning"
+    static const char dialog[] = XCONFIRM " -c -header BTTF -icon warning"
         " -t 'What you see and type in this browser crosses the network unencrypted.'"
         " -t 'Others on the network could read it or change it.'"
         " -t 'Do not use it for passwords, banking or anything else sensitive.'"
@@ -592,7 +611,7 @@ static void add_colours(char *body)
 /* ---- the window ---- */
 
 /* Pick a size that fits, and the middle of the monitor that the mouse is on. */
-static void place_window(char *geometry)
+static void place_window(char *geometry, int bars)
 {
     Display *d = XOpenDisplay(NULL);
     Window w;
@@ -615,13 +634,13 @@ static void place_window(char *geometry)
     if (sscanf(size, "%dx%d", &want_w, &want_h) != 2) {
         want_w = 1280;
         want_h = 960;
-        /* Leave room for the frame and the title bar. */
+        /* Leave room for the frame, the title bar and any bars of our own. */
         if (want_w > width - 16) want_w = width - 16;
-        if (want_h > height - 48) want_h = height - 48;
+        if (want_h > height - 48 - bars) want_h = height - 48 - bars;
     }
     sprintf(size, "%dx%d", want_w, want_h);
     x = left + (width > want_w ? (width - want_w) / 2 : 0);
-    y = height - 32 > want_h ? (height - 32 - want_h) / 2 : 0;
+    y = height - 32 - bars > want_h ? (height - 32 - bars - want_h) / 2 : 0;
     sprintf(geometry, "+%d+%d", x, y);
 }
 
@@ -708,7 +727,7 @@ static void send_settings(const char *body, char *password)
         for (i = 0; line[i]; i++)
             if (line[i] < ' ' || line[i] > '~')
                 line[i] = '?';
-        fail("The container refused:", strncmp(line, "NO ", 3) ? "unknown answer" : line + 3);
+        fail("The server refused:", strncmp(line, "NO ", 3) ? "unknown answer" : line + 3);
     }
     close(fd);
 
@@ -722,21 +741,34 @@ static void send_settings(const char *body, char *password)
 }
 
 /* The password goes through a pipe, so that "ps" does not show it. */
-static void run_viewer(const char *path, const char *password, const char *geometry)
+static void run_viewer(const char *path, const char *password)
 {
-    char server[300], *argv[8];
+    char server[300], *argv[20];
     int ends[2], n = 0, status;
     pid_t child = 0;
     time_t started = time(NULL);
 
     sprintf(server, "%s::%d", host, port - 1);
-    argv[n++] = "browser";
+    argv[n++] = "bttf-viewer";
+    argv[n++] = "-viewer";
+    argv[n++] = "-title";
+    argv[n++] = "%s";
+    argv[n++] = "-x11cursor";
+    argv[n++] = "-encodings";
+    argv[n++] = "copyrect tight";
+    argv[n++] = "-compresslevel";
+    argv[n++] = "1";
+    /* The server sends moving pictures as JPEG and everything else exactly. */
     if (!strcmp(viewer_option, "-exact"))
-        argv[n++] = viewer_option;
-    argv[n++] = server;
+        argv[n++] = "-nojpeg";
+    else {
+        argv[n++] = "-quality";
+        argv[n++] = "2";
+    }
     argv[n++] = "-autopass";
-    argv[n++] = "-geometry";
-    argv[n++] = (char *)geometry;
+    argv[n++] = "-into";
+    argv[n++] = into;
+    argv[n++] = server;
     argv[n] = NULL;
     if (pipe(ends) < 0 || (child = fork()) < 0)
         fail("Cannot start the viewer:", strerror(errno));
@@ -756,15 +788,51 @@ static void run_viewer(const char *path, const char *password, const char *geome
         ;
     /* Later on, it also ends with an error when its window is closed. */
     if (WIFEXITED(status) && WEXITSTATUS(status) && time(NULL) - started < 10)
-        fail("The viewer stopped with an error. Run chromium in a shell to see it.", NULL);
+        fail("The viewer stopped with an error. Run bttf-client in a shell to see it.", NULL);
+    /* If the browser was closed, its machine still answers. If not, say so. */
+    close(dial());
+}
+
+/* The first start: let the user fill in the settings, then go on. */
+static void first_setup(const char *path)
+{
+    char file[PATHLEN + 32], *args[3];
+    pid_t child;
+
+    config_path(file);
+    if (!access(file, F_OK) || !getenv("DISPLAY"))
+        return;
+    args[0] = "bttf-settings";
+    args[1] = "-settings";
+    args[2] = NULL;
+    if ((child = fork()) == 0) {
+        execv(path, args);
+        _exit(127);
+    }
+    while (child > 0 && waitpid(child, (int *)0, 0) < 0 && errno == EINTR)
+        ;
+    if (access(file, F_OK))
+        exit(0);                /* closed without filling anything in */
 }
 
 int main(int argc, char **argv)
 {
-    char body[BODY], geometry[64], password[9], viewer[PATHLEN];
+    char body[BODY], geometry[64], password[9], self[PATHLEN], *args[6];
     struct sigaction act;
     struct passwd *pw;
-    char *h = getenv("HOME");
+    char *h = getenv("HOME"), *place = NULL;
+    int x, y;
+    unsigned int wide, high;
+
+    /* The other parts see the rest of the command line, under their own name. */
+    if (argc > 1 && !strcmp(argv[1], "-viewer")) {
+        argv[1] = argv[0];
+        return viewer_main(argc - 1, argv + 1);
+    }
+    if (argc > 1 && !strcmp(argv[1], "-settings")) {
+        argv[1] = "bttf-settings";
+        return settings_main(argc - 1, argv + 1);
+    }
 
     if (!h && (pw = getpwuid(getuid())))
         h = pw->pw_dir;
@@ -788,19 +856,39 @@ int main(int argc, char **argv)
         fputs(body[0] ? body : "No colour scheme found. The browser will use its default.\n", stdout);
         return 0;
     }
-    if (argc != 1)
-        fail("usage: chromium [-setup HOST[:PORT] | -colours]", NULL);
+    if (argc == 4 && !strcmp(argv[1], "-into"))
+        into = argv[2];
+    else if (argc == 3 && !strcmp(argv[1], "-geometry") && strlen(argv[2]) < sizeof geometry
+             && (XParseGeometry(argv[2], &x, &y, &wide, &high) & (XValue | YValue | WidthValue | HeightValue))
+                == (XValue | YValue))
+        place = argv[2];
+    else if (argc != 1)
+        fail("usage: bttf-client [-geometry +X+Y | -settings | -setup HOST[:PORT] | -colours]", NULL);
 
     check_sha();
-    read_config(argv[0]);
-    if (!find_beside(argv[0], "browser", viewer))
-        fail("The viewer is missing. It should be here:", viewer);
-    place_window(geometry);     /* first, as it checks that there is a display */
-    warn_once();
+    find_self(argv[0], self);
+    if (!into)
+        first_setup(self);
+    read_config();
+    if (!into) {
+        place_window(geometry, BARS);   /* first, as it checks that there is a display */
+        if (place)
+            strcpy(geometry, place);
+        warn_once();
+        signal(SIGPIPE, SIG_DFL);
+        args[0] = "bttf-client";
+        args[1] = self;
+        args[2] = host;
+        args[3] = size;
+        args[4] = geometry;
+        args[5] = NULL;
+        return window_main(5, args);
+    }
+    copy(size, sizeof size, argv[3]);
     sprintf(body, "Size: %s\n", size);
     if (send_colours)
         add_colours(body);
     send_settings(body, password);
-    run_viewer(viewer, password, geometry);
+    run_viewer(self, password);
     return 0;
 }

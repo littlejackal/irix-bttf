@@ -1,11 +1,11 @@
-# The browser for your SGI. To start it, and to see the key that the SGI asks for:
+# The server: the browser for your SGI. To start it, and to see the key that the SGI asks for:
 #   docker compose up -d
-#   docker exec irix-bttf show-key
-name: irix-bttf
+#   docker exec bttf-server show-key
+name: bttf-server
 services:
   browser:
-    image: ghcr.io/littlejackal/irix-bttf
-    container_name: irix-bttf
+    image: ghcr.io/littlejackal/bttf-server
+    container_name: bttf-server
     restart: unless-stopped
     init: true
     shm_size: 1g
@@ -19,8 +19,8 @@ services:
       # To use one network only, put this machine's address there in front: 192.168.1.20:5901-5902:5901-5902
       - 5901-5902:5901-5902
     volumes:
-      - key:/var/lib/irix-bttf
+      - key:/var/lib/bttf-server
 volumes:
   key:
-    # irix-bttf-server.sh uses the same one, so the key stays the same if you change over.
-    name: irix-bttf-key
+    # bttf-server.sh uses the same one, so the key stays the same if you change over.
+    name: bttf-server-key

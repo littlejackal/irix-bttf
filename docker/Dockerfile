@@ -30,7 +30,7 @@ RUN apt-get update \
 	xsettingsd xtightvncviewer \
  && rm -rf /var/lib/apt/lists/* \
  && useradd -m browser \
- && install -d -m 700 /var/lib/irix-bttf \
+ && install -d -m 700 /var/lib/bttf-server \
  && sed -i 's|</applications>|<application role="browser" type="normal"><decor>no</decor></application>&|' \
 	/etc/xdg/openbox/rc.xml
 COPY --from=locale /gv_GB.UTF-8 /usr/lib/locale/gv_GB.UTF-8
@@ -40,6 +40,9 @@ COPY --from=vnc /vnc-sources /usr/local/share/vnc-sources
 COPY announce-title apply-palette irix-theme mirror-window pick-position \
 	serve-launcher show-browser show-key start start-chromium /usr/local/bin/
 COPY key-words /usr/local/share/key-words
+COPY one-window /usr/local/share/one-window
+# See COMPROMISES.md for the reasons.
+COPY policies.json /etc/chromium/policies/managed/bttf.json
 COPY palettes/default.palette /etc/irix-theme/palette
 USER browser
 WORKDIR /home/browser

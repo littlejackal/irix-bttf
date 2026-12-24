@@ -1,13 +1,14 @@
-CHROMIUM ON AN SGI: THE BROWSER'S CONTAINER, @VERSION@
-====================================================
+BTTF SERVER @VERSION@: CHROMIUM ON AN SGI
+=====================================
 
-This goes on a Linux PC or a Mac, not on the SGI. It runs the browser there,
-and your SGI shows its window. Do this first.
+The server goes on a Linux PC or a Mac, not on the SGI. It runs the browser
+in a Docker container, and the client on your SGI shows its window. Set up
+the server first.
 
-The programs for the SGI are in a package of their own, with a version of its
-own: the newest irix-bttf-sgi file on
+The client is a package of its own, with a version of its own: the newest
+bttf-client file on
 
-    https://github.com/littlejackal/irix-bttf/releases
+    https://github.com/littlejackal/irix-bttf/releases/latest
 
 Its README also says what to try, what to report and what the known limits
 are.
@@ -43,23 +44,23 @@ SETTING IT UP
 
 Unpack this package:
 
-        tar xzf @DOCKER@.tar.gz
-        cd @DOCKER@
+        tar xzf @SERVER@.tar.gz
+        cd @SERVER@
 
 Then use the script or Docker Compose, whichever you prefer. Both run the
 same browser. On Linux you may need "sudo" in front of the commands.
 
 With the script:
 
-        ./irix-bttf-server.sh start
+        ./bttf-server.sh start
 
-    It downloads and starts the browser. Then it shows this machine's
+    It downloads and starts the server. Then it shows this machine's
     address and a key, which you need on the SGI.
 
 With Docker Compose:
 
         docker compose up -d
-        docker exec irix-bttf show-key
+        docker exec bttf-server show-key
 
     The second line shows the key. Find this machine's own address on your
     network, such as 192.168.1.20, with:
@@ -78,7 +79,7 @@ the machine restarts.
           --ctorigdstport 5901:5902 --ctdir ORIGINAL \
           ! -s SGI_ADDRESS -j DROP
 
-Now go to the SGI, and follow the README in the irix-bttf-sgi package.
+Now go to the SGI, and follow the README in the bttf-client package.
 
 
 LATER ON
@@ -86,16 +87,16 @@ LATER ON
 
 In this folder, with the script:
 
-    ./irix-bttf-server.sh stop              stop it
-    ./irix-bttf-server.sh start             start it again
-    ./irix-bttf-server.sh key               show the key again
-    ./irix-bttf-server.sh update            get and start a newer version
+    ./bttf-server.sh stop                   stop it
+    ./bttf-server.sh start                  start it again
+    ./bttf-server.sh key                    show the key again
+    ./bttf-server.sh update                 get and start a newer version
 
 With Docker Compose:
 
     docker compose stop                     stop it
     docker compose up -d                    start it again
-    docker exec irix-bttf show-key          show the key again
+    docker exec bttf-server show-key        show the key again
     docker compose pull                     get a newer version, and then
     docker compose up -d                    start that
 
@@ -110,7 +111,7 @@ IF SOMETHING GOES WRONG
 Docker says "port is already allocated"
     Another program uses port 5901 or 5902, often a VNC server. Stop it.
 
-Chromium stops at once, and "docker logs irix-bttf" mentions a
+Chromium stops at once, and "docker logs bttf-server" mentions a
 sandbox or namespaces
     Please report it with the name and version of your Linux. Do not turn
     the sandbox off: it protects your machine from web pages.
@@ -119,7 +120,7 @@ sandbox or namespaces
 REMOVING IT
 -----------
 
-    ./irix-bttf-server.sh remove            with the script
+    ./bttf-server.sh remove                 with the script
     docker compose down --volumes --rmi all with Docker Compose
 
 This removes the container with its pages and settings, the image and the
@@ -130,7 +131,7 @@ command again with -D in place of -I, or restart the machine.
 WHAT IS IN HERE
 ---------------
 
-    irix-bttf-server.sh   downloads, starts and removes the browser. It needs
+    bttf-server.sh        downloads, starts and removes the server. It needs
                           no other file from here
     compose.yaml          the same for Docker Compose
     seccomp.json          for compose.yaml: lets Chromium's own sandbox work

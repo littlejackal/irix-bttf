@@ -7,11 +7,13 @@
 
 Helping an SGI running IRIX reach the modern web.
 
-A current Chromium runs in a Docker container on a Linux PC and shows its window
-on the SGI. The container does the encryption of web pages, JavaScript and
-rendering. A small program on the SGI draws the window, sends back your mouse and
-keyboard, and gives the browser your own desktop's colours. It needs no root on
-the SGI.
+It has two halves:
+
+- **The server** runs a current Chromium in a Docker container on a Linux PC. It
+  does the encryption of web pages, JavaScript and rendering.
+- **The client** is a small program on the SGI. It draws the window, sends back your
+  mouse and keyboard, and gives the browser your own desktop's colours. It needs
+  no root.
 
 ## Not encrypted: trusted networks only
 
@@ -22,7 +24,7 @@ that network can read along.
 - Don't type passwords into it, and don't use it for banking, mail or anything
   else that is sensitive.
 
-[How it is protected](docs/launcher.md#how-it-is-protected) says what the key
+[How it is protected](docs/client.md#how-it-is-protected) says what the key
 does and doesn't do.
 
 ## Try it
@@ -30,7 +32,7 @@ does and doesn't do.
 **[Download BTTF](https://github.com/littlejackal/irix-bttf/releases/latest)**. That page has
 the two files you need, one for each machine, and says how to start:
 
-1. **Linux PC or Mac**, which must have Docker: `irix-bttf-server.sh` runs the browser. Do
+1. **Linux PC or Mac**, which must have Docker: `bttf-server.sh` runs the browser. Do
    this first.
 2. **SGI:** the other file has the IRIX programs, which run where you unpack them.
    Its README takes you through it.
@@ -38,14 +40,14 @@ the two files you need, one for each machine, and says how to start:
 The PC needs at least 1 core, 2 GB of memory and a 100 Mb/s network to the SGI:
 [hardware requirements](docs/hardware-requirements.md).
 
-### Start the browser
+### Start the server
 
 Use the script or Docker Compose, whichever you prefer. Both download the same
 ready-made image. On Linux you may need `sudo` in front of the commands.
 
 With the script, which shows the address and key that the SGI asks for:
 
-    sh irix-bttf-server.sh start
+    sh bttf-server.sh start
 
 It can also `stop`, `update` and `remove` it. Run it alone to see how.
 
@@ -53,9 +55,9 @@ With Docker Compose, put [compose.yaml](docker/compose.yaml) and
 [seccomp.json](docker/seccomp.json) in one folder, and there:
 
     docker compose up -d
-    docker exec irix-bttf show-key
+    docker exec bttf-server show-key
 
-`irix-bttf-docker` on the releases page has both ways, with a longer README.
+`bttf-server` on the releases page has both ways, with a longer README.
 
 ### Build the image yourself
 
@@ -63,8 +65,8 @@ You only need this to change something. It takes 5 to 20 minutes:
 
     git clone https://github.com/littlejackal/irix-bttf
     cd irix-bttf/docker
-    docker build -t ghcr.io/littlejackal/irix-bttf .
-    ./irix-bttf-server.sh start
+    docker build -t ghcr.io/littlejackal/bttf-server .
+    ./bttf-server.sh start
 
 `docker compose up -d` works here too. Both use your image, because it has the
 same name, until you download a newer one.
@@ -75,17 +77,17 @@ An early test version. It works on the one SGI it was tested on, a 700 MHz R1600
 with IRIX 6.5.30. Other machines with an R4000 or newer and IRIX 6.5 should work,
 but haven't been tried. IRIX 5.3 is uncertain.
 
-There is no sound, and downloads stay in the container.
+There is no sound, and downloads stay on the server.
 
 ## Report a problem
 
 Please [open an issue](https://github.com/littlejackal/irix-bttf/issues).
 Reports from other SGI models help most, also when everything works. Include:
 
-- the package version
+- the versions of the client and the server
 - what you did, what you expected and what happened
-- what `machine-info` in the unpacked SGI package prints about your SGI
-- the processor, memory and system of the machine that runs the container
+- what `machine-info` in the unpacked client prints about your SGI
+- the processor, memory and system of the machine that runs the server
 
 Issues are public, so look through logs and screenshots first, and never post
 your key.
@@ -100,10 +102,10 @@ which only the maintainer can read.
 A palette file sets the colours of the browser's toolbar, tabs and menus:
 [Set the browser's colours](docs/theme.md).
 
-## Launcher
+## The client
 
 A small IRIX program opens the browser in your own desktop's colours:
-[Open the browser from an SGI](docs/launcher.md).
+[Open the browser from an SGI](docs/client.md).
 
 ## Scrolling
 

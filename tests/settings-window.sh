@@ -31,20 +31,15 @@ sgi() { docker exec -i -e DISPLAY=:0 ws-sgi "$@"; }
 fail=0
 check() { if [ "$2" = "$3" ]; then echo "ok: $1"; else echo "FAIL: $1"; echo "  got:    $2"; echo "  wanted: $3"; fail=1; fi; }
 shot() { [ -z "$pictures" ] || sgi import -silent -window root png:- > "$pictures/$1.png"; }
-window() { sgi sh -c 'xwininfo -root -tree | sed -n "s/.*\"\(.*\)\": (\"vncviewer-tuned.*)  *\([0-9]*x[0-9]*\)+.*/\1 \2/p"'; }
+window() { sgi sh -c 'xwininfo -root -tree | sed -n "s/.*\"\(.*\)\": (\"bttf-viewer.*)  *\([0-9]*x[0-9]*\)+.*/\1 \2/p" | grep -v " 1x1$"' || true; }
 press() { for k in "$@"; do sgi xdotool key "$k"; sleep 0.3; done; }
 
-sgi sh -c 'set -e; cp -r /src w; cd w/vncviewer; sed -i "s/output_components != 4/output_components != 3/" tight.c
-gcc -std=gnu89 -fcommon -w -O1 -I../include -I../libvncauth -I. -o ../vncviewer-tuned argsresources.c caps.c colour.c cursor.c \
-	desktop.c dialogs.c fullscreen.c listen.c misc.c popup.c rfbproto.c selection.c shm.c sockets.c tunnel.c vncviewer.c ../libvncauth/*.c \
-	-DMITSHM -lXaw -lXmu -lXt -lXext -lX11 -ljpeg -lz
-cd ..; cp /repo/viewer/browser .; gcc -O1 -DSCHEMES="\"/home/sgi/schemes\"" -o chromium /repo/launcher/chromium.c -lX11
-gcc -std=gnu89 -O1 -Wall -o chromium-settings /repo/launcher/chromium-settings.c -lXm -lXt -lX11
-mkdir -p ../schemes/Red; echo "#define BasicBackground #c01010" > ../schemes/Red/BaseColorPalette; echo "*scheme: Red" > ../.Sgiresources'
+sgi /repo/tests/build-client.sh
+sgi sh -c 'mkdir -p schemes/Red; echo "#define BasicBackground #c01010" > schemes/Red/BaseColorPalette; echo "*scheme: Red" > .Sgiresources'
 
 # Two lines that this window doesn't know. The launcher saves the first one itself.
-sgi sh -c 'umask 077; printf "Warned: yes\nSomething Else: 1" > .irix-bttf'
-docker exec -d -e DISPLAY=:0 ws-sgi sh -c 'w/chromium-settings > settings.log 2>&1'
+sgi sh -c 'umask 077; printf "Warned: yes\nSomething Else: 1" > .bttf-client'
+docker exec -d -e DISPLAY=:0 ws-sgi sh -c 'w/bttf-client -settings > settings.log 2>&1'
 sleep 3
 sgi xdotool type ws-browser
 press Tab Tab
@@ -55,26 +50,26 @@ press Tab Right space                   # the browser's own colours
 press Tab space                         # no JPEG
 shot filled
 press alt+F4
-check "closes" "$(sgi pgrep -c -f chromium-settings || true)" 0
-check "saves every setting" "$(sgi grep -v -e Warned -e Something .irix-bttf | sort)" "$(printf 'Colours: no\nHost: ws-browser\nKey: %s\nSize: 1024x768\nViewer: -exact' "$(cat "$t/key")")"
-check "keeps lines it doesn't know" "$(sgi grep -e Warned -e Something .irix-bttf)" "$(printf 'Warned: yes\nSomething Else: 1')"
-check "only the owner can read the file" "$(sgi stat -c %a .irix-bttf)" 600
+check "closes" "$(sgi pgrep -c -f bttf-settings || true)" 0
+check "saves every setting" "$(sgi grep -v -e Warned -e Something .bttf-client | sort)" "$(printf 'Colours: no\nHost: ws-browser\nKey: %s\nSize: 1024x768\nViewer: -exact' "$(cat "$t/key")")"
+check "keeps lines it doesn't know" "$(sgi grep -e Warned -e Something .bttf-client)" "$(printf 'Warned: yes\nSomething Else: 1')"
+check "only the owner can read the file" "$(sgi stat -c %a .bttf-client)" 600
 
 echo "--- a key pasted with more lines, and a reset"
-key() { sgi sed -n 's/^Key: //p' .irix-bttf; }
-sgi cp .irix-bttf good
-sgi chmod 644 .irix-bttf
+key() { sgi sed -n 's/^Key: //p' .bttf-client; }
+sgi cp .bttf-client good
+sgi chmod 644 .bttf-client
 # mwm puts each new window a little further down; a new one starts over.
 sgi sh -c 'rm -f /tmp/.X0-lock /tmp/.X11-unix/X0'; docker restart -t 1 ws-sgi >/dev/null; sleep 2
-docker exec -d -e DISPLAY=:0 ws-sgi sh -c 'w/chromium-settings >> settings.log 2>&1'
+docker exec -d -e DISPLAY=:0 ws-sgi sh -c 'w/bttf-client -settings >> settings.log 2>&1'
 sleep 3
-check "makes a readable file private" "$(sgi stat -c %a .irix-bttf)" 600
+check "makes a readable file private" "$(sgi stat -c %a .bttf-client)" 600
 shot exposed
 printf 'aaaaaaaaaaaaaaaaaaaa\nHost: evil' | docker exec -i -e DISPLAY=:0 ws-sgi sh -c 'cat > p; xclip -i p'
 sgi xdotool mousemove 300 187 click 2; sleep 1
 press Tab
 shot pasted
-check "refuses the pasted key" "$(sgi cat .irix-bttf)" "$(sgi cat good)"
+check "refuses the pasted key" "$(sgi cat .bttf-client)" "$(sgi cat good)"
 sgi xdotool mousemove 300 187 click 1
 press End ctrl+slash BackSpace
 sgi xdotool type ant-bee
@@ -89,18 +84,36 @@ check "hides it again" "$(field)" "***********"
 check "has not saved it yet" "$(key)" "$(cat "$t/key")"
 press Tab
 check "saves another key, a short one" "$(key)" ant-bee-cow
-sgi sh -c 'echo "Port: 7777" >> .irix-bttf'      # changed elsewhere meanwhile
+sgi xdotool mousemove 300 187 click 1
+check "the saved key is hidden" "$(field)" "***-***-***"
+sgi xdotool mousemove 404 186 click 1; sleep 1; shot saved
+check "Show shows the saved key" "$(field)" ant-bee-cow
+press Tab
+check "and leaving it changes nothing" "$(key)" ant-bee-cow
+sgi xdotool mousemove 404 186 click 1; sleep 1; sgi xdotool mousemove 300 187 click 1
+check "and it can be hidden again" "$(field)" "***-***-***"
+press Tab
+check "the stars are never saved" "$(key)" ant-bee-cow
+sgi xdotool mousemove 300 187 click 1; press End BackSpace
+check "deleting from the stars deletes them all" "$(field)" ""
+press Tab
+check "and an empty field keeps the key" "$(key)" ant-bee-cow
+sgi xdotool mousemove 300 187 click 1; press End; sgi xdotool type --delay 1 dog-elk-fox; press Tab
+check "typing after the stars replaces the key" "$(key)" dog-elk-fox
+sgi xdotool mousemove 300 187 click 1; press End; sgi xdotool type 'gnu*-hen'; press Tab; shot star
+check "a key with a star is not saved" "$(key)" dog-elk-fox
+sgi sh -c 'echo "Port: 7777" >> .bttf-client'      # changed elsewhere meanwhile
 sgi xdotool mousemove 391 327 click 1; sleep 1; shot reset
 press Return
-check "a reset brings back the old settings" "$(sgi sort .irix-bttf)" "$(sgi sort good)"
-check "leaves no other files" "$(sgi sh -c 'ls -d .irix-bttf*')" .irix-bttf
+check "a reset brings back the old settings" "$(sgi sort .bttf-client)" "$(sgi sort good)"
+check "leaves no other files" "$(sgi sh -c 'ls -d .bttf-client*')" .bttf-client
 press alt+F4
 
-docker exec -d -e DISPLAY=:0 ws-sgi sh -c 'w/chromium > open.log 2>&1; echo "exit $?" >> open.log'
+docker exec -d -e DISPLAY=:0 ws-sgi sh -c 'w/bttf-client > open.log 2>&1; echo "exit $?" >> open.log'
 for _ in $(seq 40); do [ -z "$(window)" ] || break; sleep 1; done; sleep 3
 check "the browser opens at that size" "$(window)" "First page - Chromium 1024x768"
 shot open
-check "the viewer was told not to use JPEG" "$(sgi ps -eo args | grep vncviewer-tuned | grep -c -v grep || true) $(sgi ps -eo args | grep vncviewer-tuned | grep -c -- -nojpeg || true)" "1 1"
+check "the viewer was told not to use JPEG" "$(sgi ps -eo args | grep "^bttf-viewer" | grep -c . || true) $(sgi ps -eo args | grep "^bttf-viewer" | grep -c -- -nojpeg || true)" "1 1"
 check "the desktop's colours were not sent" "$(sgi sh -c "import -silent -window root -depth 8 -format %c histogram:info:- | grep -c -i '#c01010'" || true)" 0
 check "no secret in the process list" "$(sgi ps -ef | grep -c -F "$(cat "$t/key")" || true)" 0
 [ $fail = 0 ] || sgi sh -c 'tail -n 5 *.log'

@@ -10,7 +10,7 @@
 Start the container so that only the SGI can reach it. Docker's published ports bypass ordinary firewall rules, so add this first, and delete it afterwards:
 
     iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 5907 --ctdir ORIGINAL ! -s SGI_ADDRESS -j DROP
-    docker build -t irix-bttf docker      # from the repo root, like the next one
+    docker build -t bttf-server docker      # from the repo root, like the next one
     docker build -t nvdemo -f tests/native-viewer/Dockerfile .
     docker run -d --rm --name nvtest --init --shm-size=1g -p HOST_ADDRESS:5907:5901 \
       --security-opt seccomp=docker/seccomp.json --security-opt no-new-privileges -v $PWD/pw:/pw:ro nvdemo
@@ -52,7 +52,7 @@ Frames a second reaching the screen of a four-processor 700 MHz R16000 SGI, 1280
 | | Full-page stripes | 0.2 | 4 | 14 | 0.2 |
 | | 854x480 video | 0.8 | 1.7 | 27 | 1.6 |
 
-- "Exact picture" (Tight without JPEG) and "JPEG" use `vncviewer-tuned`, which draws whole updates. Hextile uses `vncviewer-stock`, which draws them in pieces, so its counts may include half-finished frames.
+- "Exact picture" (Tight without JPEG) and "JPEG" use `bttf-viewer`, which draws whole updates. Hextile uses `vncviewer-stock`, which draws them in pieces, so its counts may include half-finished frames.
 - JPEG takes 25 ms of SGI processor time for each video frame, 50 ms for scrolling and 60 ms for a full page. The viewer uses one processor, and holding it to one with `runon` made no difference.
 - With the unmodified drawing code and quality 6, the same tests at 100 Mb gave 9, 4 and 10 frames/s, and 80 ms for each video frame.
 - The still picture after scrolling matched the container's exactly in the exact mode, apart from mouse pointers.

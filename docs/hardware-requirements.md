@@ -32,7 +32,7 @@ The [viewer for IRIX](../viewer/README.md) compresses moving pictures, so it sui
 
 ## Docker
 
-Chromium's sandbox needs permission that Docker's default profile doesn't give. Run the image with [this seccomp profile](../docker/seccomp.json), and with `--shm-size=1g`. The full command for the SGI launcher is in [Open the browser from an SGI](launcher.md).
+Chromium's sandbox needs permission that Docker's default profile doesn't give. Run the image with [this seccomp profile](../docker/seccomp.json), and with `--shm-size=1g`. The full command for the SGI launcher is in [Open the browser from an SGI](client.md).
 
 ## Test results
 

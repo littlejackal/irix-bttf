@@ -176,6 +176,9 @@ too. Please include:
 
     It leaves out names, addresses and serial numbers, but look through it
     before you send it.
+  - Is it slow? ../measure finds out how fast it is on your SGI, and writes
+    a report. This guide explains how, for you or for an AI agent:
+    https://github.com/littlejackal/irix-bttf/blob/main/docs/performance.md
   - The machine that runs the server: its processor, memory and system,
     and the speed of your network.
   - If the browser did not open: the last lines of
@@ -246,6 +249,7 @@ WHAT IS IN HERE
     o32-mips2/      the program for older systems, untested there
     icon/           the desktop icon, if you want it
     machine-info    describes your SGI for a report
+    measure         measures how fast BTTF is, for a report
     licences/       the licences. Start with licences/README
 
 Copyright (C) 2026 littlejackal, and others for the VNC viewer. This is

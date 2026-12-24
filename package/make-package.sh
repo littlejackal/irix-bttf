@@ -49,13 +49,13 @@ done
 
 fill "$here/README.client" > "$client/README"
 fill "$here/licences/README.client" > "$client/licences/README"
-cp -R "$bin/n32-mips3" "$bin/o32-mips2" "$here/machine-info" "$client/"
+cp -R "$bin/n32-mips3" "$bin/o32-mips2" "$here/machine-info" "$here/measure" "$client/"
 mkdir "$client/icon"; cp "$root/client/icon/install-icon" "$root/client/icon/bttf.ftr" "$root/client/icon/bttf.fti" "$client/icon/"
 
 fill "$here/README.source" > "$source/README"
 fill "$here/licences/README.source" > "$source/licences/README"
 cp -R "$root/client" "$source/"
-cp "$here/prepare.sh" "$here/build-sgi.sh" "$here/commit" "$here/machine-info" "$source/package/"
+cp "$here/prepare.sh" "$here/build-sgi.sh" "$here/commit" "$here/machine-info" "$here/measure" "$source/package/"
 echo "$commit" > "$source/package/commit-id"
 echo "$version" > "$source/package/version-id"
 cp -R "$dl" "$source/dl"

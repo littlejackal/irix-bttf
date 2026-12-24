@@ -1,0 +1,92 @@
+#!/bin/sh
+# Measure how fast BTTF is on this SGI, and write a report without anything private in it.
+#   ./measure start PROGRAM          open the browser, for example with ./measure start n32-mips3/bttf
+#   ./measure take NAME [SECONDS]    measure what happens now, 20 seconds unless told otherwise
+#   ./measure report FILE            write all measurements and a description of this SGI to FILE
+#   ./measure clean                  delete the measurements
+# Needs nothing but this file and machine-info next to it. docs/performance.md explains the numbers.
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 littlejackal
+PATH=$PATH:/sbin:/usr/sbin:/usr/etc:/usr/bsd:/usr/bin/X11; export PATH
+umask 077
+dir=$HOME/.bttf-measure; here=`dirname "$0"`
+die() { echo "measure: $*" >&2; exit 1; }
+user=`id | sed 's/^uid=[0-9]*(\([^)]*\)).*/\1/'`
+viewer() { ps -u "$user" -o pid,args | awk '$2 ~ /bttf-viewer$/ && $3 == "-viewer" { print $1; exit }'; }
+# Processor seconds of the X server. ps counts whole ones only, so the result is a range.
+xtime() {
+	ps -e -o time,comm | awk '
+	function sec(t,  n, p, i, r) { n = split(t, p, "[-:]"); r = 0; for (i = 1; i <= n; i++) r = r * (n == 4 && i == 2 ? 24 : 60) + p[i]; return r }
+	$2 ~ /^(Xsgi|X|Xorg|Xvfb|Xvnc)$/ { x += sec($1) }
+	END { print x + 0 }'
+}
+# Packets and errors for each network interface, without the addresses.
+network() {
+	netstat -in 2>/dev/null | awk 'NR > 1 && $1 !~ /^lo/ && NF >= 9 && !seen[$1]++ {
+		printf "%s: packets in %s, errors in %s, packets out %s, errors out %s, collisions %s\n", $1, $(NF-4), $(NF-3), $(NF-2), $(NF-1), $NF }'
+	for i in `netstat -in 2>/dev/null | awk 'NR > 1 && $1 !~ /^lo/ && !seen[$1]++ { sub(/\*$/, "", $1); print $1 }'`; do
+		ifconfig -v "$i" 2>/dev/null | sed -n "s/.*\(speed [0-9.]* [A-Za-z/]*s.*duplex\).*/$i: \1/p"
+	done
+}
+
+case $1 in
+start)
+	[ -x "$2" ] && [ -f "$2" ] || die "give the program, such as: $0 start n32-mips3/bttf"
+	[ -z "`viewer`" ] || die "the browser is open already. Close it with File > Exit first."
+	mkdir -p "$dir" || exit 1
+	rm -f "$dir"/*
+	# The log can hold page titles. Only its STAT lines are ever used, and "clean" deletes it.
+	VNCSTAT=1; export VNCSTAT
+	nohup "$2" > "$dir/log" 2>&1 < /dev/null &
+	n=0
+	while [ -z "`viewer`" ]; do
+		n=`expr $n + 1`; [ $n -le 60 ] || die "the browser didn't open. Does it work without this script?"
+		sleep 1
+	done
+	echo "The browser is open. Next: $0 take still"
+	;;
+take)
+	case $2 in ''|*[!A-Za-z0-9-]*) die "give a name of letters, digits and dashes, such as: $0 take scroll";; esac
+	s=${3:-20}
+	case $s in *[!0-9]*) die "SECONDS must be a number";; esac
+	[ "$s" -ge 5 ] || die "measure at least 5 seconds"
+	[ -f "$dir/log" ] || die "first run: $0 start PROGRAM"
+	v=`viewer`; [ -n "$v" ] || die "the browser isn't open. Run: $0 start PROGRAM"
+	l=`grep -c '^STAT ' "$dir/log"`; a=`xtime`
+	sleep "$s"
+	[ "`viewer`" = "$v" ] || die "the browser closed or connected again meanwhile. Measure once more."
+	b=`xtime`
+	# The first line also covers the time before, so it is left out.
+	grep '^STAT ' "$dir/log" | awk -v skip="$l" -v name="$2" -v s="$s" -v a="$a" -v b="$b" '
+	NR > skip + 1 { t += $4; u += $6; r += $10; c += $12; n++ }
+	END {
+		if (n < 2) printf "%s: hardly any updates", name
+		else printf "%s: %.1f updates/s, %.2f MB/s, viewer %.1f ms for each update and %d%% of a processor", name, u / t, r / t / 1e6, c / u / 1e3, c / t / 1e4 + .5
+		x = b - a - 1; if (x < 0) x = 0
+		printf ", X %d to %d%%, %d s\n", 100 * x / s, 100 * (b - a + 1) / s + .5, s
+	}' | tee -a "$dir/results"
+	;;
+report)
+	[ -n "$2" ] || die "give a file name, such as: $0 report report.txt"
+	[ -s "$dir/results" ] || die "nothing is measured yet"
+	[ ! -f "$2" ] || die "$2 exists already"
+	{
+		echo "== Measurements"; cat "$dir/results"
+		echo "== Network"; network
+		if [ -x "$here/machine-info" ]; then "$here/machine-info"; else echo "== machine-info is missing"; fi
+		echo "== Please add"
+		echo "BTTF client and server version (Help > Product Information):"
+		echo "Size, depth and Exact or JPEG, from the status bar:"
+		echo "Server: processor, cores, memory, system:"
+		echo "Network between them:"
+		echo "What was slow, and what was tried:"
+	} > "$2" || exit 1
+	echo "Read $2 before you send it. Never add the key."
+	;;
+clean)
+	rm -rf "$dir"
+	;;
+*)
+	sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 1
+	;;
+esac

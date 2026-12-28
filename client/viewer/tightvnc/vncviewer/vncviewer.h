@@ -163,6 +163,7 @@ extern void SendRFBEvent(Widget w, XEvent *event, String *params,
 			 Cardinal *num_params);
 extern void PutImageRect(int x, int y, int width, int height);
 extern void EndUpdate(void);
+extern Bool updateRunning, userActed;
 extern void FillImageRect(CARD32 pixel, int x, int y, int width, int height);
 extern void CopyImageRect(int sx, int sy, int x, int y, int width, int height);
 extern XImage *image;

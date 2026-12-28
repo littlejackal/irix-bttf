@@ -7,5 +7,5 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd); mkdir -p "$1"; cd "$1"
 rm -rf tuned dep; mkdir dep
 cp -R "$here/tightvnc" tuned
-cp -R "$here/jpeg-6b" "$here/zlib-1.2.13" dep/
+cp -R "$here/jpeg-6b" "$here/zlib-1.2.13" dep/; cp "$here/jdswar.c" "$here/mips-pseudo-simd/pseudo_simd.h" "$here/mips-pseudo-simd/version.h" dep/jpeg-6b/
 cp "$here/build-irix.sh" "$here/selftest.c" "$here/../../tests/speed/viewer/pcpu.c" "$here/../../tests/speed/viewer/win.sh" "$here/../../tests/speed/display/fps/fps.c" .

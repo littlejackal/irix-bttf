@@ -7,8 +7,9 @@ rebuild them, or to pass them on.
 
     client/     bttf: its window, settings and connection. In viewer/,
                 the part that draws the picture, from TightVNC 1.3.10's
-                viewer, with libjpeg and zlib. client/viewer/ORIGINALS.md
-                says where they are from and what we changed
+                viewer, with libjpeg, zlib and mips-pseudo-simd.
+                client/viewer/ORIGINALS.md says where they are from and
+                what we changed
     package/    the scripts that build it all
     tests/      small measuring tools that client/viewer/layout.sh copies
     licences/   the licences. Start with licences/README
@@ -32,7 +33,8 @@ To build the programs, you need:
     It makes both builds, n32 mips3 and o32 mips2, checks them, and puts
     the programs in bin.
 
-Copyright (C) 2026 littlejackal, and others for TightVNC, libjpeg and zlib.
+Copyright (C) 2026 littlejackal, and others for TightVNC, libjpeg, zlib and
+mips-pseudo-simd.
 This is free software under the GNU General Public License, version 2 or
 later, and comes without any warranty.
 

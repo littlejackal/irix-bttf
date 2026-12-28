@@ -57,8 +57,10 @@ unzip(char *name, int step)	/* step: how much is passed in at once, as the netwo
   inflateEnd(&z); free(in); free(raw); free(out);
 }
 
+extern boolean jpeg_read_picture(j_decompress_ptr, char *, long);	/* jdswar.c */
+
 static void
-jpeg(void)
+jpeg(int fast)
 {
   struct jpeg_decompress_struct c;
   struct jpeg_error_mgr e;
@@ -74,6 +76,18 @@ jpeg(void)
   jpeg_create_decompress(&c);
   jpeg_stdio_src(&c, f);
   jpeg_read_header(&c, TRUE);
+  if (fast) {
+    if ((long)c.image_width * c.image_height * 4 != n) { result("fast JPEG size", 0); return; }
+    if (!jpeg_read_picture(&c, (char *)got, (long)c.image_width * 4)) {
+      printf("--   fast JPEG isn't for this ABI or picture\n");
+      jpeg_destroy_decompress(&c); fclose(f); free(want); free(got);
+      return;
+    }
+    jpeg_destroy_decompress(&c); fclose(f);
+    for (x = 0; x < n; x++) if (x % 4 && got[x] != want[x]) worst = 1;
+    result("fast JPEG", worst == 0);
+    return;
+  }
   c.out_color_space = JCS_RGB; c.dct_method = JDCT_IFAST; c.do_fancy_upsampling = FALSE;
   jpeg_start_decompress(&c);
   if (c.output_components != 4 || (long)c.output_width * c.output_height * 4 != n) { result("JPEG size", 0); return; }
@@ -98,7 +112,7 @@ main(int argc, char **argv)
   key = load("auth", &n);
   result("password", n == 16 && memcmp(c, key, 16) == 0);
   unzip("z1", 100000000); unzip("z6", 100000000); unzip("z9", 1000); unzip("zfixed", 7); unzip("z1", 1460);
-  jpeg();
+  jpeg(0); jpeg(1);
   printf(bad ? "%d FAILED\n" : "all right\n", bad);
   return bad;
 }

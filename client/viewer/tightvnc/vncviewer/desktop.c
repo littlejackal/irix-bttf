@@ -48,13 +48,20 @@ extern void ConvertRect();
 #define MAX_DIRTY 4096
 static XRectangle dirty[MAX_DIRTY];
 static int nDirty = 0;
-static long dirtyArea = 0;
 
 /* See CopyImageRect. */
 #define MAX_COPIES 64
 static struct { int sx, sy, x, y, width, height; } copies[MAX_COPIES];
 static int nCopies = 0;
 static Region stale, damaged;
+
+/* See Freshen. */
+Bool updateRunning = False;	/* the window image is being filled in */
+Bool userActed = False;		/* a key or button went to the server */
+static Bool scrolled = False;
+static int visible = VisibilityFullyObscured;
+static XtIntervalId freshenTimer = 0;
+static void Freshen(XtPointer p, XtIntervalId *id);
 
 static void Damage(int x, int y, int width, int height);
 static Cursor CreateDotCursor();
@@ -139,7 +146,6 @@ ResizeDesktop(int width, int height)
 #endif
     XDestroyImage(shown);
   nDirty = 0;
-  dirtyArea = 0;
   nCopies = 0;
   XSubtractRegion(stale, stale, stale);
   XSubtractRegion(damaged, damaged, damaged);
@@ -181,7 +187,7 @@ DesktopInitBeforeRealization()
   XtVaSetValues(desktop, XtNwidth, si.framebufferWidth,
 		XtNheight, si.framebufferHeight, NULL);
 
-  XtAddEventHandler(desktop, LeaveWindowMask|ExposureMask,
+  XtAddEventHandler(desktop, LeaveWindowMask|ExposureMask|VisibilityChangeMask,
 		    True, HandleBasicDesktopEvent, NULL);
 
   for (i = 0; i < 256; i++)
@@ -246,6 +252,10 @@ HandleBasicDesktopEvent(Widget w, XtPointer ptr, XEvent *ev, Boolean *cont)
   case Expose:
   case GraphicsExpose:
     Damage(ev->xexpose.x, ev->xexpose.y, ev->xexpose.width, ev->xexpose.height);
+    break;
+
+  case VisibilityNotify:
+    visible = ev->xvisibility.state;
     break;
 
   case LeaveNotify:
@@ -519,6 +529,73 @@ SendFirstPointer()
   SendPointerEvent(x, y, 0);
 }
 
+/*
+ * After scrolling, "stale" parts of the window image keep EndUpdate() from drawing everything
+ * around the changes at once. So when the page has stopped, read them back from the window, a few
+ * rows at a time: on an O2 that takes six times as long as drawing them. Only while
+ * all of the window can be seen, or we would read what covers it.
+ */
+#define FRESHEN_DELAY 100	/* ms without scrolling, keys or buttons */
+#define FRESHEN_ROWS 24
+
+#ifdef MITSHM
+static Bool freshenError;
+static int FreshenError(Display *d, XErrorEvent *e) { freshenError = True; return 0; }
+
+static Bool
+IsCovering(Display *d, XEvent *ev, XPointer arg)
+{
+  if ((ev->type == VisibilityNotify || ev->type == Expose || ev->type == GraphicsExpose)
+      && ev->xany.window == desktopWin) *(Bool *)arg = True;
+  return False;			/* leave it for its handler */
+}
+
+static void
+Freshen(XtPointer p, XtIntervalId *id)
+{
+  unsigned long wait = 4;
+  freshenTimer = 0;
+  if (XEmptyRegion(stale)) return;
+  if (scrolled || userActed) {	/* what the user waits for goes first */
+    scrolled = userActed = False;
+    wait = FRESHEN_DELAY;
+  } else if (updateRunning || visible != VisibilityUnobscured || !XEmptyRegion(damaged)) {
+    wait = updateRunning ? 20 : 500;
+  } else {
+    XRectangle box;
+    XImage part;
+    XErrorHandler old;
+    XEvent ev;
+    Bool covered = False;
+
+    XClipBox(stale, &box);
+    box.x = 0; box.width = si.framebufferWidth;
+    if (box.height > FRESHEN_ROWS) box.height = FRESHEN_ROWS;
+    part = *shown;
+    part.height = box.height;
+    part.data = shown->data + box.y * shown->bytes_per_line;
+    XSync(dpy, False);
+    freshenError = False;
+    old = XSetErrorHandler(FreshenError);
+    if (!XShmGetImage(dpy, desktopWin, &part, 0, box.y, AllPlanes)) freshenError = True;
+    XSetErrorHandler(old);
+    XCheckIfEvent(dpy, &ev, IsCovering, (XPointer)&covered);
+    {
+      Region rows = XCreateRegion();
+      XUnionRectWithRegion(&box, rows, rows);
+      if (freshenError || covered) {
+	XUnionRegion(stale, rows, stale);
+	wait = 500;
+      } else
+	XSubtractRegion(stale, rows, stale);
+      XDestroyRegion(rows);
+    }
+    if (XEmptyRegion(stale)) return;
+  }
+  freshenTimer = XtAppAddTimeOut(appContext, wait, Freshen, NULL);
+}
+#endif
+
 /* A part of the window lost its picture. Ask for it again, and remember it until it has come. */
 static void
 Damage(int x, int y, int width, int height)
@@ -560,6 +637,11 @@ CopyNow(int sx, int sy, int x, int y, int width, int height)
   r.x = x; r.y = y;
   XUnionRectWithRegion(&r, to, to);
   XUnionRegion(stale, to, stale);
+  scrolled = True;
+#ifdef MITSHM
+  if (!freshenTimer && !convertPixels && appData.useShm)
+    freshenTimer = XtAppAddTimeOut(appContext, FRESHEN_DELAY, Freshen, NULL);
+#endif
 
   /* What comes before the answer to our copy happened before it. */
   for (;;) {
@@ -606,10 +688,43 @@ PutNow(int x, int y, int width, int height)
   XPutImage(dpy, desktopWin, gc, shown, x, y, x, y, width, height);
 }
 
+/*
+ * What one XShmPutImage takes, in ms on an R10000 O2: mostly for the call and for each row, and
+ * little for the width.
+ */
+#define COST(w, h) (.3 + (h) * (.027 + .00001 * (w)))
+
+/* Draw parts that are close to each other as one when that is cheaper than one more call. */
+#define JOIN_BACK 24
+static void
+Join()
+{
+  int i, j, n = 0;
+
+  for (i = 0; i < nDirty; i++) {
+    XRectangle r = dirty[i];
+    for (j = n - 1; j >= 0 && j >= n - JOIN_BACK; j--) {
+      XRectangle *p = &dirty[j];
+      int l = p->x < r.x ? p->x : r.x, t = p->y < r.y ? p->y : r.y;
+      int e = p->x + p->width > r.x + r.width ? p->x + p->width : r.x + r.width;
+      int b = p->y + p->height > r.y + r.height ? p->y + p->height : r.y + r.height;
+      if (COST(e - l, b - t) <= COST(p->width, p->height) + COST(r.width, r.height)
+	  && XRectInRegion(stale, l, t, e - l, b - t) == RectangleOut) {
+	r.x = l; r.y = t; r.width = e - l; r.height = b - t;
+	*p = dirty[--n];	/* look again with the bigger one */
+	j = n;
+      }
+    }
+    dirty[n++] = r;
+  }
+  nDirty = n;
+}
+
 void
 EndUpdate()
 {
   int i, x1 = 65535, y1 = 65535, x2 = 0, y2 = 0;
+  double sum = 0;
 
   for (i = 0; i < nCopies; i++)
     CopyNow(copies[i].sx, copies[i].sy, copies[i].x, copies[i].y,
@@ -631,7 +746,10 @@ EndUpdate()
     XSubtractRegion(damaged, drawn, damaged);
     XDestroyRegion(drawn);
   }
-  if ((long)(x2 - x1) * (y2 - y1) <= dirtyArea * 2
+  Join();
+  for (i = 0; i < nDirty; i++)
+    sum += COST(dirty[i].width, dirty[i].height);
+  if (COST(x2 - x1, y2 - y1) <= sum
       && XRectInRegion(stale, x1, y1, x2 - x1, y2 - y1) == RectangleOut) {
     PutNow(x1, y1, x2 - x1, y2 - y1);
   } else {
@@ -639,7 +757,6 @@ EndUpdate()
       PutNow(dirty[i].x, dirty[i].y, dirty[i].width, dirty[i].height);
   }
   nDirty = 0;
-  dirtyArea = 0;
 }
 
 /* Note a part of the window image that has been filled in. */
@@ -649,7 +766,6 @@ PutImageRect(int x, int y, int width, int height)
   XRectangle *r;
 
   if (width <= 0 || height <= 0) return;
-  dirtyArea += (long)width * height;
   if (nDirty > 0) {		/* next strip of the same block */
     r = &dirty[nDirty - 1];
     if (r->x == x && r->width == width && r->y + r->height == y) {

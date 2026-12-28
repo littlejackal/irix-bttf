@@ -543,6 +543,10 @@ FilterPaletteBPP (int numRows, CARDBPP *dst)
      static size_t *jpegBufferLen;
 */
 
+#ifdef FAST_JPEG
+extern boolean jpeg_read_picture(j_decompress_ptr, char *, long);	/* jdswar.c */
+#endif
+
 static Bool
 DecompressJpegRectBPP(int x, int y, int w, int h)
 {
@@ -590,6 +594,15 @@ DecompressJpegRectBPP(int x, int y, int w, int h)
     free(compressedData);
     return False;
   }
+#ifdef FAST_JPEG
+  if (jpeg_read_picture(&cinfo, image->data + y * image->bytes_per_line + x * 4,
+			image->bytes_per_line)) {
+    PutImageRect(x, y, w, h);
+    jpeg_destroy_decompress(&cinfo);
+    free(compressedData);
+    return !jpegError;
+  }
+#endif
   cinfo.out_color_space = JCS_RGB;
   cinfo.dct_method = JDCT_IFAST;
   cinfo.do_fancy_upsampling = FALSE;

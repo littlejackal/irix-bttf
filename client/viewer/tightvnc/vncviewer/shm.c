@@ -92,7 +92,7 @@ CreateShmImage()
     return NULL;
   }
 
-  shminfo.readOnly = True;
+  shminfo.readOnly = False;	/* Freshen() has X write into it */
 
   oldXErrorHandler = XSetErrorHandler(ShmCreationXErrorHandler);
   XShmAttach(dpy, &shminfo);

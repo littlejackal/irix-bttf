@@ -7,9 +7,13 @@ client/viewer/tightvnc/
 
 client/viewer/jpeg-6b/
     libjpeg 6b, by the Independent JPEG Group. libjpeg.txt
+    client/viewer/jdswar.c has parts of it, changed.
 
 client/viewer/zlib-1.2.13/
     zlib 1.2.13. zlib.txt
+
+client/viewer/mips-pseudo-simd/
+    mips-pseudo-simd 0.1. MIT licence: mips-pseudo-simd.txt
 
 server/secure/monocypher/
     Monocypher 4.0.3. monocypher.txt

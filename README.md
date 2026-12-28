@@ -217,4 +217,5 @@ without four words that have a hyphen, under
 [client/viewer/](client/viewer/ORIGINALS.md) holds TightVNC's viewer and
 [server/tigervnc/](server/tigervnc/ORIGINALS.md) TigerVNC's server, both with our
 changes. They have the same licence as this project and copyright holders of
-their own. libjpeg and zlib, also in client/viewer/, have licences of their own.
+their own. libjpeg, zlib and mips-pseudo-simd, also in client/viewer/, have licences of
+their own.

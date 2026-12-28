@@ -10,10 +10,11 @@ bttf-client
     same place as this package. You may pass the program on under the same
     licence, with its source.
 
-    It contains three libraries:
+    It contains four libraries:
     - libjpeg 6b. This software is based in part on the work of the
       Independent JPEG Group. libjpeg.txt
     - zlib 1.2.13. zlib.txt
+    - mips-pseudo-simd 0.1, for video. MIT licence: mips-pseudo-simd.txt
     - Monocypher 4.0.3, for the encryption. monocypher.txt
 
 Everything else, in the program and around it

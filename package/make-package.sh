@@ -45,6 +45,7 @@ for l in "$client" "$source"; do
 	cp "$root/COPYING" "$l/licences/GPL-2.txt"
 	cp "$root/client/viewer/jpeg-6b/README" "$l/licences/libjpeg.txt"
 	cp "$root/client/viewer/zlib-1.2.13/README" "$l/licences/zlib.txt"
+	cp "$here/licences/mips-pseudo-simd.txt" "$l/licences/"
 	cp "$root/server/secure/monocypher/LICENCE.md" "$l/licences/monocypher.txt"
 done
 

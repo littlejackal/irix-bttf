@@ -993,6 +993,7 @@ SendPointerEvent(int x, int y, int buttonMask)
 {
   rfbPointerEventMsg pe;
 
+  if (buttonMask) userActed = True;
   pe.type = rfbPointerEvent;
   pe.buttonMask = buttonMask;
   if (x < 0) x = 0;
@@ -1016,6 +1017,7 @@ SendKeyEvent(CARD32 key, Bool down)
 {
   rfbKeyEventMsg ke;
 
+  if (down) userActed = True;
   ke.type = rfbKeyEvent;
   ke.down = down ? 1 : 0;
   ke.key = Swap32IfLE(key);
@@ -1149,6 +1151,7 @@ HandleRFBServerMessage()
     int i;
     int usecs;
 
+    updateRunning = True;
     if (!ReadFromRFBServer(((char *)&msg.fu) + 1,
 			   sz_rfbFramebufferUpdateMsg - 1))
       return False;
@@ -1407,6 +1410,7 @@ HandleRFBServerMessage()
 #endif
 
     BenchUpdate();
+    updateRunning = False;
     ReportStatus();
     if (!SendIncrementalFramebufferUpdateRequest())
       return False;

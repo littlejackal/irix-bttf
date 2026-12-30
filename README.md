@@ -1,6 +1,6 @@
 > [!IMPORTANT]
 > **This repository has been renamed from `irix-bttf` to `songdog`, in preparation for a rebrand.** Browse to the Future (BTTF) will be
-> called Songdog from the next release. The current release, v0.7.0, still uses the name BTTF, and existing links continue to work.
+> called Songdog from the next release. The current release, v0.7.0, still uses the name BTTF, and its downloads and server image are unaffected.
 
 # Browse to the Future: A current browser "on" your IRIX desktop
 

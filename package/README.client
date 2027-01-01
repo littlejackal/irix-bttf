@@ -228,7 +228,7 @@ KNOWN LIMITS
   - There is no WebGL, so many games and 3D maps do not work.
   - Files you download stay on the server, in /tmp/bttf-downloads unless
     you chose another folder there. An experimental setting sends them
-    to the folder Downloads in your home folder instead: see below.
+    to the folder Downloads in your home folder instead: see above.
   - Websites can not upload files, and nothing can be printed.
   - "Save as" is grey. Right-click a link, picture or page and choose
     "Save ... to Downloads" instead. That also works on an open PDF.
@@ -256,7 +256,7 @@ server"
     They come in versions of their own, and these two do not fit together.
     The message says which one to update, and how. Updating the server
     loses your pages and logins there, but not the key. With Compose, see
-    README.txt of the server.
+    README of the server.
 
 "The server refused: The key or the message was not accepted."
     The key is wrong. Choose Exit, and enter it again with
